@@ -1857,8 +1857,17 @@ function isHourlyUserLimit(message, rule) {
 function createSitePlugin(input, options, site, turnLimits, providerId = site.id) {
   const magpieDir = String(input?.directory ?? input?.worktree ?? "").trim()
   const baseUrl = String(options?.baseUrl ?? site.baseUrl).replace(/\/+$/, "")
-  const panelBase = String(options?.panelBaseUrl ?? panelBaseFrom(baseUrl)).replace(/\/+$/, "")
-  const loginSite = options?.panelBaseUrl ? panelBase : site.panelSite
+  // 当站点显式声明独立面板（site.panelSite 与 baseUrl 不同源，如 Pirten 的
+  // api.pirten.com 网关 + free.pirten.com 面板）时，面板请求默认走 panelSite，
+  // 不能从网关 baseUrl 推导，否则 /api/v1/* 会打到纯网关域名而 404。
+  // 显式传 panelBaseUrl 时仍优先使用 panelBaseUrl（含登录页与面板接口）。
+  const sitePanelOrigin = site.panelSite && URL.canParse(site.panelSite) ? new URL(site.panelSite).origin : ""
+  const baseOrigin = URL.canParse(baseUrl) ? new URL(baseUrl).origin : ""
+  const defaultPanelBase = sitePanelOrigin && sitePanelOrigin !== baseOrigin
+    ? site.panelSite
+    : panelBaseFrom(baseUrl)
+  const panelBase = String(options?.panelBaseUrl ?? defaultPanelBase).replace(/\/+$/, "")
+  const loginSite = options?.panelBaseUrl ? panelBase : (site.panelSite || panelBase)
   // Responses 可选预设 UA；Claude 请求沿用真实客户端发送的 UA。
   const userAgent = resolveUserAgent(options?.userAgent)
   // Apifuli 只适配签到与常规供应商能力，不做轮次学习与历史封装。
@@ -3498,7 +3507,7 @@ export const AGIPlugin = (input, options = {}) =>
 export const KeyRuoPlugin = (input, options = {}) =>
   singleSitePlugin(input, options, SITES.keyruo)
 
-// Pirten（free.pirten.com）：没有签到；上游按模型回复轮数限制会话，
+// Pirten（网关 api.pirten.com，面板 free.pirten.com）：没有签到；上游按模型回复轮数限制会话，
 // 接近 78~80 轮或上下文接近 180K~200K tokens 时通过 Codex 续接钩子自动交接。
 export const PirtenPlugin = (input, options = {}) =>
   singleSitePlugin(input, options, SITES.pirten)

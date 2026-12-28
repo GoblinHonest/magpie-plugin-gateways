@@ -13,7 +13,7 @@
 | OpenMinds | <https://openminds.one> | <https://openminds.one> |
 | AGI | <https://api.duduplus.cv> | <https://api.duduplus.cv> |
 | KEY RUO | <https://api.keyruo.com> | <https://api.keyruo.com> |
-| Pirten | <https://free.pirten.com> | <https://free.pirten.com> |
+| Pirten | <https://api.pirten.com> | <https://free.pirten.com> |
 | JarvisAI | <https://jarvisai.to> | <https://jarvisai.to> |
 
 十一个站点共用 Responses 协议适配、余额读取与签到处理（AGI、KEY RUO、Pirten 没有签到活动，OpenMinds 为每日领取）；动态对话限制只用于需要的站点，
@@ -26,7 +26,7 @@ Apifuli、Apikey Casa、轻享AI、OpenMinds 与 JarvisAI 关闭轮次学习与�
 ## 安装
 
 ```sh
-magpie plugin add kaipol/magpie-plugin-gateways      # 从 GitHub 装
+magpie plugin add GoblinHonest/magpie-plugin-gateways      # 从 GitHub 装
 magpie plugin login xingchi                        # 或 chatflowsai / omniai / apifuli / apikey-casa / qingxiang / openminds / agi / keyruo / pirten / jarvisai
 magpie provider test xingchi                       # 冒烟
 magpie quota                                       # 看额度
@@ -67,6 +67,9 @@ Pirten 默认保留原始会话（preserve）、支持 `ultra`/`persistent` 推�
 `userAgent`、`historyPacking` 等通用选项作用于十一个供应商。`baseUrl`、`panelBaseUrl`
 只覆盖星驰地址，不会把其他站点的账号改道到这个地址。
 浏览器登录默认使用站点面板地址；自定义网关对应其他登录面板时，需同时设置 `panelBaseUrl`。
+Pirten 例外说明：`free.pirten.com` 禁止国内 IP 请求模型，Pirten 的模型/网关请求固定默认发往
+<https://api.pirten.com/v1>；而 `api.pirten.com` 不提供 `/login` 网页和 `/api/v1/*` 面板接口，
+所以浏览器登录、网页令牌校验、分组 key 与账号额度查询仍默认走 <https://free.pirten.com>。
 
 旧版本曾把三个站点合并在 `xingchi` 供应商下登录。那批账号仍可继续使用：
 `xingchi` 会按账号里的站点标记路由，无需重新登录；新账号请使用各自的供应商。
@@ -731,7 +734,7 @@ Magpie 三项的响应头及对应的用量记录均确认服务商为 `xingchi`
 | `sessionContinuity` | Pirten 默认开启（可手填 `false` 关闭） | Pirten 专属双上限续跑：80 轮无损 JSON 检查点折叠（留 14 轮）+ 会话别名每 90 次调用轮换及撞限静默重试。 |
 | `pirtenMaxInputTokens` | `170000` | 仅 Pirten `sessionContinuity` 生效：发送前输入 token 预算高水位（撞 250K 后自动学习收紧）。 |
 | `compactModel` | `qingxiang/gpt-6.1-sol` | Pirten 压缩请求改道目标（`provider/model` 格式，经 Magpie 备用供应商执行）；设为 `"passthrough"` 允许发往 Pirten；非法值在本地 409 拒绝。 |
-| `codexHandoffDirectPirten` | `false` | 允许 Codex 自动续接钩子处理不经 Magpie、直接以 `OpenAI` provider 连 `free.pirten.com` 的会话（需配合钩子参数 `--direct-pirten`）。 |
+| `codexHandoffDirectPirten` | `false` | 允许 Codex 自动续接钩子处理不经 Magpie、直接以 `OpenAI` provider 连 `api.pirten.com`（或 `free.pirten.com`）的会话（需配合钩子参数 `--direct-pirten`）。 |
 | `presetTurnLimits` | `true` | 使用站点已知的模型轮数上限提前压缩（星驰 100、OmniAI 100、AGI 105、KEY RUO 105，归档按 `repackQuantum` 对齐留余量）。设为 `false` 后只按上游报错动态学习。 |
 | `batchSwitching` | `false` | 执行批次切换（可选）：每约 20 次工具调用改写为任务摘要 + 最近 10 对原生工具并轮换会话标识。所有站点默认关闭，显式设为 `true` 开启。 |
 | `repackQuantum` | `15` | 归档边界对齐粒度（模型条目）。粒度越大同一归档撑得越久、前缀缓存命中更久；实际上限为预算的 1/4。 |
@@ -752,8 +755,8 @@ Magpie 三项的响应头及对应的用量记录均确认服务商为 `xingchi`
 2. 将 [示例](examples/codex-handoff.hooks.json) 的 `Stop` 条目合并进 Codex 的 `hooks.json`
    （默认 `~/.codex/hooks.json`），保留已有钩子，并把脚本路径改成实际的绝对路径。示例的 `--all-projects`
    覆盖所有通过 Magpie 使用 `xingchi/`、`chatflowsai/`、`omniai/`、`apifuli/`、`apikey-casa/`、`qingxiang/`、`openminds/`、`agi/`、`keyruo/`、`pirten/` 或 `jarvisai/` 模型的本机 Codex 会话，
-   包括其他项目和 Git worktree。如果 Codex **直连** `https://free.pirten.com/v1`（配置里 `model_provider = "OpenAI"`、
-   `base_url = "https://free.pirten.com/v1"`，不经过 Magpie 插件），请把钩子命令加上 `--direct-pirten`（或开启插件选项
+   包括其他项目和 Git worktree。如果 Codex **直连** `https://api.pirten.com/v1`（配置里 `model_provider = "OpenAI"`、
+   `base_url = "https://api.pirten.com/v1"`，不经过 Magpie 插件），请把钩子命令加上 `--direct-pirten`（或开启插件选项
    `codexHandoffDirectPirten: true`），命令形如 `node ".../scripts/codex-handoff.mjs" auto --all-projects --direct-pirten`
    （参考 [直连示例](examples/codex-handoff-pirten-direct.hooks.json)）。为避免劫持官方 OpenAI 会话，只有在显式开启
    `--direct-pirten` 且模型为 `gpt-6.3-astra` 时，钩子才会接管非 `magpie` provider 的转录，并按原 `modelProvider` 创建续接线程。

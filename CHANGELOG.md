@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Pirten 模型请求改走 `https://api.pirten.com/v1`**：`free.pirten.com` 禁止国内 IP 请求模型；`SITES.pirten.baseUrl` 改为 `https://api.pirten.com/v1`，`config` 的 `api`、`loader` 的 `baseURL`、模型列表 `/v1/models` 与 `/v1/usage` 均走新网关。`api.pirten.com` 仅提供 `/v1/*` 接口（无 `/login` 页面和 `/api/v1/*` 面板），因此浏览器登录页、`/api/v1/*` 面板鉴权/key 管理与账号额度查询仍走 `free.pirten.com`（`panelSite`）。
+
 ## 0.19.0 (2026-12-26)
 
 ### Fixed

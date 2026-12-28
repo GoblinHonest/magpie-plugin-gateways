@@ -10,7 +10,7 @@ import { readHandoffPolicy, readHandoffTranscript, runHandoff } from "../scripts
 import pkg from "../package.json" with { type: "json" }
 
 const parseBody = init => JSON.parse(typeof init.body === "string" ? init.body : new TextDecoder().decode(init.body))
-const base = "https://free.pirten.com/v1"
+const base = "https://api.pirten.com/v1"
 const model = "gpt-6.3-astra"
 const UUID = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
 const RULE = "同一会话内需连续完成 15~100 轮助手回复（含工具调用）再结束会话；注意尽量满足这个要求"
@@ -488,7 +488,63 @@ test("loader 将历史 compaction 检查点展开为文本且不残留未知 com
   })
 })
 
-test("显式 --direct-pirten 支持非 Magpie 直连供应商（如 OpenAI provider 直连 free.pirten.com），默认仍拒绝", async () => {
+test("Pirten 模型请求走 api.pirten.com，登录与面板额度仍走 free.pirten.com", async () => {
+  await withDirectory(async directory => {
+    const requested = []
+    const original = globalThis.fetch
+    globalThis.fetch = async (url, init = {}) => {
+      const href = String(url?.url ?? url)
+      requested.push({ href, auth: new Headers(init.headers).get("authorization") })
+      const u = new URL(href)
+      if (u.hostname === "free.pirten.com" && u.pathname.startsWith("/api/v1/")) {
+        if (u.pathname === "/api/v1/auth/me") return Response.json({ code: 0, data: { email: "pirten@example.test", balance: 12 } })
+        if (u.pathname.endsWith("/keys")) return Response.json({ code: 0, data: [{ id: 1, group_id: 3, key: "sk-panel-pirten", status: "active" }] })
+        if (u.pathname.endsWith("/groups/available")) return Response.json({ code: 0, data: [{ id: 3, name: "default", rate_multiplier: 1 }] })
+        if (u.pathname.endsWith("/user/profile")) return Response.json({ code: 0, data: { balance: 12 } })
+        if (u.pathname.includes("stats")) return Response.json({ code: 0, data: {} })
+        return Response.json({ code: 0, data: {} })
+      }
+      if (u.hostname === "api.pirten.com" && u.pathname === "/v1/models") {
+        return Response.json({ data: [{ id: model }] })
+      }
+      if (u.hostname === "api.pirten.com" && (u.pathname === "/v1/responses" || u.pathname === "/v1/usage")) {
+        return Response.json({ id: "resp_1", object: "response", status: "completed", output: [] })
+      }
+      return Response.json({ error: { message: `unexpected url ${href}` } }, { status: 500 })
+    }
+    try {
+      const plugin = await PirtenPlugin({ directory }, { toolProbe: false })
+      const cfg = {}
+      await plugin.config(cfg)
+      expect(cfg.provider.pirten.api).toBe("https://api.pirten.com/v1")
+
+      const login = await plugin.auth.methods[2].authorize({ accessToken: "fixture-panel-jwt" })
+      expect(login.type).toBe("success")
+      expect(login.key).toBe("sk-panel-pirten")
+
+      const client = await plugin.auth.loader(async () => ({ type: "api", key: login.key, metadata: login.metadata }))
+      expect(client.baseURL).toBe("https://api.pirten.com/v1")
+      const res = await send(client, [{ role: "user", content: "hi" }])
+      expect(res.status).toBe(200)
+
+      const modelUrls = requested.filter(r => r.href.includes("/v1/responses")).map(r => r.href)
+      expect(modelUrls.length).toBeGreaterThan(0)
+      for (const u of modelUrls) {
+        expect(new URL(u).origin).toBe("https://api.pirten.com")
+      }
+      const responseCalls = requested.filter(r => new URL(r.href).pathname === "/v1/responses")
+      expect(responseCalls.every(r => r.auth === "Bearer sk-panel-pirten")).toBe(true)
+
+      const panelUrls = requested.map(r => new URL(r.href)).filter(u => u.pathname.startsWith("/api/v1/"))
+      expect(panelUrls.length).toBeGreaterThan(0)
+      expect(panelUrls.every(u => u.origin === "https://free.pirten.com")).toBe(true)
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+})
+
+test("显式 --direct-pirten 支持非 Magpie 直连供应商（如 OpenAI provider 直连 api.pirten.com），默认仍拒绝", async () => {
   await withDirectory(async directory => {
     const barePolicy = await readHandoffPolicy(model, directory, undefined, {}, { allowDirectPirten: true })
     expect(barePolicy).toEqual({ limit: 100, turnThreshold: 78, contextTokens: 180000, direct: true })

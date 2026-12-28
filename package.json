@@ -51,14 +51,14 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kaipol/magpie-plugin-gateways.git"
+    "url": "git+https://github.com/GoblinHonest/magpie-plugin-gateways.git"
   },
   "bugs": {
-    "url": "https://github.com/kaipol/magpie-plugin-gateways/issues"
+    "url": "https://github.com/GoblinHonest/magpie-plugin-gateways/issues"
   },
-  "homepage": "https://github.com/kaipol/magpie-plugin-gateways#readme",
+  "homepage": "https://github.com/GoblinHonest/magpie-plugin-gateways#readme",
   "magpie": {
-    "icon": "https://raw.githubusercontent.com/kaipol/magpie-plugin-gateways/main/icon.svg",
+    "icon": "https://raw.githubusercontent.com/GoblinHonest/magpie-plugin-gateways/main/icon.svg",
     "name": "Xingchi / ChatflowsAI / OmniAI / Apifuli / Apikey Casa / 轻享AI / OpenMinds / AGI / KEY RUO / Pirten / JarvisAI",
     "summary": {
       "en": "Xingchi, ChatflowsAI, OmniAI, Apifuli, Apikey Casa, 轻享AI, OpenMinds, AGI, KEY RUO, Pirten and JarvisAI coding gateways plus NewAPI / Sub2API gateway aggregation: browser sign-in, multiple accounts, quota windows, daily check-in, long-session handoff and execution-batch switching.",

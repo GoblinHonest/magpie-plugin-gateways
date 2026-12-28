@@ -144,7 +144,10 @@ export const SITES = Object.freeze({
   pirten: Object.freeze({
     id: "pirten",
     name: "Pirten",
-    baseUrl: "https://free.pirten.com/v1",
+    // free.pirten.com 禁止国内 IP 请求模型；模型/网关请求统一走 api.pirten.com。
+    // api.pirten.com 只提供 /v1/* 网关接口（无 /login 与 /api/v1 面板），
+    // 因此登录、分组/key 管理与账号额度查询仍走 panelSite（free.pirten.com）。
+    baseUrl: "https://api.pirten.com/v1",
     panelSite: "https://free.pirten.com",
     // 没有签到活动（Sub2API 面板，仅接入模型、余额与计费）。
     // Pirten 按「会话长度 + 真实工具使用」考核账号通过率：默认保留原始历史、

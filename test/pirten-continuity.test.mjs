@@ -15,7 +15,7 @@ import {
   isPirtenContextLimitMessage,
 } from "../pirten-continuity.mjs"
 
-const base = "https://free.pirten.com/v1"
+const base = "https://api.pirten.com/v1"
 const model = "gpt-6.3-astra"
 const RULE = "同一会话内需连续完成 15~100 轮助手回复（含工具调用）再结束会话；注意尽量满足这个要求"
 const CALL_LIMIT_TEXT = "Pirten: 本会话累计调用已达 100 次上限，请新开会话继续（前面已合格记录不受影响）"
