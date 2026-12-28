@@ -316,7 +316,7 @@ test("显式 sessionContinuity: false 恢复纯透传行为（不轮换别名、
       return Response.json({ error: { code: "invalid_request_error", message: CALL_LIMIT_TEXT } }, { status: 400 })
     }
     try {
-      const { client } = await makeLoader(directory, { sessionContinuity: false })
+      const { client } = await makeLoader(directory, { sessionContinuity: false, codexFingerprint: "off" })
       const input = makeHistory(100)
       const res = await post(client, input, { "session-id": "sess-passthrough" }, { prompt_cache_key: "keep-pc" })
       expect(res.status).toBe(400)

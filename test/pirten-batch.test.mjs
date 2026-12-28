@@ -126,7 +126,7 @@ test("解析会话累计调用上限，不误判账号每日额度或每分钟�
     .toBeUndefined()
 })
 
-test("默认 preserve：15~100 轮工具会话不改写工具调用、不替换首问、不轮换会话标识", async () => {
+test("默认 preserve + 完整指纹：跨轮会话 ID 稳定不轮换，x-client-request-id 逐请求变化", async () => {
   await withDirectory(async directory => {
     const requests = []
     const original = globalThis.fetch
@@ -138,7 +138,51 @@ test("默认 preserve：15~100 轮工具会话不改写工具调用、不替换�
       return Response.json({ output: [] })
     }
     try {
-      const client = await loader(directory, { sessionContinuity: false })
+      const client = await loader(directory, { sessionContinuity: false, codexAutoVersion: false })
+      for (const count of [15, 19, 20, 25, 40, 60, 85]) {
+        const response = await send(client, toolConversation(count))
+        expect(response.status).toBe(200)
+      }
+    } finally {
+      globalThis.fetch = original
+    }
+
+    expect(requests).toHaveLength(7)
+    requests.forEach(({ body, headers }) => {
+      const calls = body.input.filter(item => item.type === "function_call")
+      expect(calls.length).toBeGreaterThanOrEqual(15)
+      expect(calls.map(c => c.call_id).at(-1)).toMatch(/^call_\d+$/)
+      expect(body.input.some(item => item.role === "developer")).toBe(false)
+      expect(body.instructions).toContain("You are a coding agent")
+      expect(body.prompt_cache_key).toBeTruthy()
+      expect(headers.get("session-id")).toBe(body.prompt_cache_key)
+      expect(headers.get("thread-id")).toBeTruthy()
+      expect(headers.get("x-client-request-id")).toMatch(UUID)
+    })
+    // 跨轮会话身份稳定，不因历史长度增长而漂移。
+    for (let index = 1; index < requests.length; index++) {
+      expect(requests[index].body.prompt_cache_key).toBe(requests[0].body.prompt_cache_key)
+      expect(requests[index].headers.get("session-id")).toBe(requests[0].headers.get("session-id"))
+      expect(requests[index].headers.get("thread-id")).toBe(requests[0].headers.get("thread-id"))
+    }
+    // x-client-request-id 每次逻辑请求唯一。
+    expect(new Set(requests.map(r => r.headers.get("x-client-request-id"))).size).toBe(7)
+  })
+})
+
+test("codexFingerprint=off 时 preserve 原样保留调用方 prompt_cache_key 与所有会话头", async () => {
+  await withDirectory(async directory => {
+    const requests = []
+    const original = globalThis.fetch
+    globalThis.fetch = async (url, init) => {
+      requests.push({
+        headers: new Headers(init.headers),
+        body: parseBody(init),
+      })
+      return Response.json({ output: [] })
+    }
+    try {
+      const client = await loader(directory, { sessionContinuity: false, codexFingerprint: "off" })
       for (const count of [15, 19, 20, 25, 40, 60, 85]) {
         const response = await send(client, toolConversation(count))
         expect(response.status).toBe(200)
@@ -203,7 +247,7 @@ test("默认 preserve：Pirten 报 429 或 400 会话累计调用上限时原样
         return Response.json({ error: { code: "rate_limit_exceeded", message } }, { status })
       }
       try {
-        const response = await send(await loader(directory, { sessionContinuity: false }), toolConversation(95))
+        const response = await send(await loader(directory, { sessionContinuity: false, codexFingerprint: "off" }), toolConversation(95))
         expect(response.status).toBe(status)
         const body = await response.json()
         expect(body.error.message).toBe(message)

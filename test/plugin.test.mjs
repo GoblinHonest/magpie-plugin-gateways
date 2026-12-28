@@ -86,15 +86,24 @@ test.each([
   expect(hasCurrentCodexUserAgent(ua)).toBe(current)
 })
 
-test("GPT 请求保留或更新为当前 Codex UA，不使用全局 UA 覆盖", async () => {
+test("GPT 请求默认使用完整 Codex CLI 指纹；off 模式保留原 UA 策略", async () => {
   const original = globalThis.fetch
+  const fullUa = "codex_cli_rs/0.180.0 (Mac OS 26.5.2; arm64) Apple_Terminal/455"
   const seen = []
+  const seenLegacy = []
   try {
+    let legacy = false
     globalThis.fetch = async (_url, init) => {
-      seen.push(new Headers(init.headers).get("user-agent"))
+      const h = new Headers(init.headers)
+      if (legacy) seenLegacy.push(h.get("user-agent"))
+      else {
+        seen.push(h.get("user-agent"))
+        expect(h.get("originator")).toBe("codex_cli_rs")
+        expect(h.get("version")).toBe("0.180.0")
+      }
       return Response.json({ status: "completed", output: [] })
     }
-    const plugin = await XingchiPlugin({}, { userAgent: "claude" })
+    const plugin = await XingchiPlugin({}, { userAgent: "claude", codexAutoVersion: false })
     const loader = await plugin.auth.loader(async () => ({
       type: "api",
       key: "gpt-codex-identity-key",
@@ -110,7 +119,26 @@ test("GPT 请求保留或更新为当前 Codex UA，不使用全局 UA 覆盖", 
     }
     expect((await request("gpt-6.2-sol", "codex_cli_rs/0.177.4 (Windows; x86_64)")).status).toBe(200)
     expect((await request("gpt-6.2-sol", "codex_cli_rs/0.178.0 (Windows; x86_64)")).status).toBe(200)
-    expect(seen).toEqual([
+    expect(seen).toEqual(Array(6).fill(fullUa))
+
+    legacy = true
+    const legacyPlugin = await XingchiPlugin({}, { userAgent: "claude", codexFingerprint: "off" })
+    const legacyLoader = await legacyPlugin.auth.loader(async () => ({
+      type: "api",
+      key: "gpt-codex-identity-key-legacy",
+      metadata: { groupKeys: { 4: "gpt-codex-group-key" } },
+    }))
+    const legacyRequest = (model, ua) => legacyLoader.fetch("https://api.xingchiapi.com/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(ua ? { "user-agent": ua } : {}) },
+      body: JSON.stringify({ model, input: "ping" }),
+    })
+    for (const model of ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.3-astra-g4", "codex-auto-review"]) {
+      expect((await legacyRequest(model)).status).toBe(200)
+    }
+    expect((await legacyRequest("gpt-6.2-sol", "codex_cli_rs/0.177.4 (Windows; x86_64)")).status).toBe(200)
+    expect((await legacyRequest("gpt-6.2-sol", "codex_cli_rs/0.178.0 (Windows; x86_64)")).status).toBe(200)
+    expect(seenLegacy).toEqual([
       "codex_cli_rs/0.178.0",
       "codex_cli_rs/0.178.0",
       "codex_cli_rs/0.178.0",
@@ -125,6 +153,7 @@ test("GPT 请求保留或更新为当前 Codex UA，不使用全局 UA 覆盖", 
 
 test.each(["gpt-6.3-astra", "gpt-6.2-sol"])("%s 的客户端拒绝不降级成 OpenCode", async model => {
   const original = globalThis.fetch
+  const fullUa = "codex_cli_rs/0.180.0 (Mac OS 26.5.2; arm64) Apple_Terminal/455"
   const seen = []
   const rejection = { error: { code: "client_not_allowed", message: "client_not_allowed" } }
   try {
@@ -132,7 +161,7 @@ test.each(["gpt-6.3-astra", "gpt-6.2-sol"])("%s 的客户端拒绝不降级成 O
       seen.push(new Headers(init.headers).get("user-agent"))
       return Response.json(rejection, { status: 403 })
     }
-    const plugin = await XingchiPlugin({}, { userAgent: "omp" })
+    const plugin = await XingchiPlugin({}, { userAgent: "omp", codexAutoVersion: false })
     const loader = await plugin.auth.loader(async () => ({ type: "api", key: "gpt-rejected-key" }))
     const response = await loader.fetch("https://api.xingchiapi.com/v1/responses", {
       method: "POST",
@@ -141,7 +170,7 @@ test.each(["gpt-6.3-astra", "gpt-6.2-sol"])("%s 的客户端拒绝不降级成 O
     })
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual(rejection)
-    expect(seen).toEqual(["codex_cli_rs/0.178.0"])
+    expect(seen).toEqual([fullUa])
   } finally {
     globalThis.fetch = original
   }
@@ -1840,7 +1869,7 @@ test.each(["URL", "Request"])("Claude 请求补上 Claude Code 身份后再发�
     ["/v1/messages", { model: "claude-opus-5", messages: [], system: native }, { system: native }],
     ["/v1/responses", { model: "claude-opus-5", input: "ping" }, { instructions: identity }],
     ["/v1/responses", { model: "claude-opus-5", input: "ping", instructions: "Be brief." }, { instructions: `${identity}\n\nBe brief.` }],
-    ["/v1/responses", { model: "gpt-6.1-sol", input: "ping" }, { instructions: undefined }],
+    ["/v1/responses", { model: "gpt-6.1-sol", input: "ping" }, { instructions: "" }], // full Codex 指纹补默认 instructions
   ]
   const seen = []
   try {

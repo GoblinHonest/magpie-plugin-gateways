@@ -134,11 +134,11 @@ test("所有 GPT 模型的客户端拒绝均使用当前 Codex 身份且不回�
       error: { message: "本站 OpenAI 模型仅支持最新交互式官方编程客户端使用…" },
     }, { status: 403 })
   }, async () => {
-    const client = await loader({ userAgent: "codex_cli_rs/0.177.4" })
+    const client = await loader({ userAgent: "codex_cli_rs/0.177.4", codexAutoVersion: false })
     const response = await send(client, {
       body: JSON.stringify({ model: "gpt-6.1-sol", input: "ping", max_output_tokens: 16 }),
     })
     expect(response.status).toBe(403)
-    expect(seen).toEqual(["codex_cli_rs/0.178.0"])
+    expect(seen).toEqual(["codex_cli_rs/0.180.0 (Mac OS 26.5.2; arm64) Apple_Terminal/455"])
   })
 })

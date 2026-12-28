@@ -11,7 +11,8 @@ if (!key) throw new Error("Set XINGCHI_API_KEY to explicitly enable the live pro
 const entry = process.env.XINGCHI_PLUGIN_ENTRY
 const { XingchiPlugin } = await import(entry ? pathToFileURL(entry).href : "../index.mjs")
 const model = process.env.XINGCHI_MODEL || "gpt-6.1-sol"
-const plugin = await XingchiPlugin({ client: {} }, { historyPacking: false, upstreamRecovery: false })
+// codexFingerprint: "off" 保留下方显式 max_output_tokens=512 的实跑费用上限
+const plugin = await XingchiPlugin({ client: {} }, { historyPacking: false, upstreamRecovery: false, codexFingerprint: "off" })
 const loader = await plugin.auth.loader(async () => ({ type: "api", key }))
 const tool = { type: "function", name: "calc", description: "Add two numbers", strict: true,
   parameters: { type: "object", properties: { a: { type: "number" }, b: { type: "number" } },

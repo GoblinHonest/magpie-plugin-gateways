@@ -417,7 +417,7 @@ magpie plugin options magpie-plugin-gateways-plus '{"userAgent":"codex_cli_rs/0.
 - 否则替换成默认的 `opencode/2.5.0`，满足网关要求的最低版本；
 - 若选中的 UA 被网关 403 拒绝（`client_not_allowed` 或中文「仅支持最新交互式官方编程客户端」），插件自动用默认 UA 重试一次；
 - 若网关明确说明不支持无头批处理，插件不会换客户端身份重试；需改用其允许的交互式客户端。
-- 所有 `gpt-*` 和 `codex-*` 模型的请求与工具能力探测统一保留入站 Codex CLI UA；没有可识别的 Codex UA 时使用当前最新版 `codex_cli_rs/0.178.0`。这些路径不受 `userAgent` 覆盖影响，也不会回退成 OpenCode。GPT-6.2 Sol 在 2026-12-15 开始拒绝旧默认客户端身份。
+- 以上通用 UA 规则适用于非 GPT/Codex 模型、Chat Completions 等路径；11 个内置站点的同源 GPT/Codex `/responses` 请求默认走下方 `codexFingerprint: "full"` 完整 Codex CLI 指纹（设为 `"off"` 时恢复旧的纯 UA 策略：保留入站 Codex UA 或兜底 `codex_cli_rs/0.178.0`，不回退 OpenCode）。
 
 #### 默认 UA 会被单独拉黑
 
@@ -427,11 +427,28 @@ magpie plugin options magpie-plugin-gateways-plus '{"userAgent":"codex_cli_rs/0.
 默认值不能长期钉在一个版本上；当前默认值已提到 `opencode/2.5.0`。自选 `userAgent`
 时请挑当前实测可用的新版本，不要沿用旧版本号。KEY RUO 与星驰共用此门禁，同一修复对两者生效。
 
-#### GPT 与 Codex 模型的客户端身份
+#### GPT 与 Codex 模型的完整 Codex CLI 指纹
 
-网关会拒绝过期 Codex UA。插件对所有 `gpt-*` 和 `codex-*` 的普通请求、分组请求和工具探测统一采用当前 Codex CLI 身份。入站 UA 低于 `0.178.0` 时更新到该版本，较新版本原样保留。模型列表接口没有具体模型 ID，仍使用通用 UA。
+网关会拒绝过期 Codex UA 或残缺客户端画像。自 `0.20.0` 起，11 个内置站点供应商（含星驰合并卡片 `xingchi`）发往同源 `/responses` 的 `gpt-*` / `codex-*` 请求**默认开启 `codexFingerprint: "full"`**，参考 `magpie-cli-identity` 实现完整 Codex CLI 线级指纹；NewAPI / Sub2API 聚合网关（`gateways.mjs`）不在覆盖范围，保持原样透传。
 
-在当前本地 Magpie 路由中，GPT/Codex 模型由插件统一设置出站 Codex CLI 身份。若网关明确拒绝无头模式或账号环境，插件不会尝试通过冒充其他身份绕过限制。
+`full` 模式下实际发送的身份与字段：
+
+| 维度 | 行为 |
+| --- | --- |
+| `user-agent` / `version` / `originator` | UA 形如 `codex_cli_rs/<版本> (Mac OS 26.5.2; arm64) Apple_Terminal/455`；`version` 头与 UA 版本始终一致；`originator: codex_cli_rs`；不受 `userAgent` 预设覆盖，也不会在 403 时降级成 OpenCode |
+| 会话与路由头 | 补齐 `session-id`、`thread-id`、`x-client-request-id`（每个逻辑请求一个新 UUID，同一逻辑请求内的连接重试与限轮重试保持不变）、`x-codex-window-id`、`x-codex-routing-hint`，并同步写入 `client_metadata` 的 `x-codex-installation-id` / `x-codex-window-id`；`session_id`（下划线）和 `x-session-id` 仅在入站已存在时同步为同一会话 ID。`chatgpt-account-id` 默认不发（仅配置 `codexAccountId` 时发） |
+| `accept` | 流式 `text/event-stream`；显式非流式（`stream: false`）保持非流式与 `accept: application/json`（方案 A） |
+| 删除的 body 字段 | `temperature`、`top_p`（可用 `codexDropSampling: false` 保留）、`max_output_tokens`、`max_completion_tokens`、`previous_response_id`、`user`、`safety_identifier` |
+| 补齐/对齐的 body 字段 | `prompt_cache_key` 与 `session-id` 同源一致；`prompt_cache_options` 有则透传、无则补 `{ "ttl": "30m" }`；无 `instructions` 时补 `""`（不注入 Codex 官方系统提示词文本）；保留原有 `store: false` 与 system/developer 提升逻辑 |
+
+版本号策略与边界：
+
+- 基准版本固定 `0.180.0`，`codexAutoVersion: true`（默认）在后台定时从 npm `@openai/codex` 获取最新版并做 6 平台二进制包版本一致性校验（不低于 `0.178.0`），写缓存后替换内存快照；网络失败保留当前版本，不影响请求热路径。插件目录下缓存文件为 `codex-cli-version.json`。
+- 如需锁定版本（锁定后后台不再刷新），可手动在 options JSON 中加 `"codexVersion": "0.180.0"`。平台画像也可手动改 `codexOsLabel` / `codexArch` / `codexTerminal` / `codexOriginator`。
+- 范围排除：非 GPT/Codex 模型、Claude 链路、`/chat/completions`、`/models`、跨域请求以及 `codexFingerprint: "off"` 均保持原有 UA 与 body 行为。工具能力探测请求也带同一 Codex 指纹（固定非流式），探测缓存按指纹模式隔离。`chat.headers` 钩子与 `fetch` 之间仅用内部头 `x-magpie-gw-session` 传递桥接会话种子，出站前必定删除，不会发往上游，也不与 `magpie-cli-identity` 的内部头冲突。
+- 插件只控制应用层请求头与请求体：TLS / HTTP2 指纹由宿主 Magpie 的网络栈决定，插件层不做伪装。
+
+若网关明确拒绝无头模式或账号环境，插件不会尝试通过冒充其他身份绕过限制。
 
 注意：`insufficient dedicated balance for this group` 也是 403，但那是分组专属额度为 0，
 换 UA 无解，与客户端门禁无关。
@@ -455,6 +472,8 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
 | `input` 数组里的 `system` / `developer` 角色被丢弃；只发这些角色时上游报 `One of "input" or "previous_response_id" … must be provided` | 提升为 `instructions`；若 input 里只剩 system，则降级成一条 user 消息 |
 
 `chat/completions` 形态的请求体（含 `messages`）原样放行。
+
+上表中的协议改写之上，同源 `gpt-*` / `codex-*` `/responses` 请求在默认的 `codexFingerprint: "full"` 下还会额外执行 Codex CLI 请求体塑形（删 `temperature`/`top_p`/`max_output_tokens`/`max_completion_tokens` 等、补 `prompt_cache_options.ttl` 与对齐 `prompt_cache_key`），详见上一节。
 
 #### 会话轮次限制
 
@@ -748,6 +767,9 @@ Magpie 三项的响应头及对应的用量记录均确认服务商为 `xingchi`
 | `bufferChatflowsStream` | `true` | ChatflowsAI 先读完整个回复再交给 magpie；星驰只对 max 推理档这样做。上游 200 后中断时保持零输出并返回可切换错误；代价是首字延迟到整段完成。关闭后全部恢复边读边转发，但已输出的中断无法再换供应商。 |
 | `codexAutoHandoff` | `false` | 通过下方的 Codex 钩子自动创建续接会话。 |
 | `codexAutoOpen` | `true` | 交接完成后在 Codex 桌面端打开新会话；仅在自动续接开启时作用。 |
+| `codexFingerprint` | `"full"` | 11 个内置站点（含星驰合并卡片）同源 GPT/Codex `/responses` 请求发送完整 Codex CLI 请求头与请求体指纹；设为 `"off"` 恢复旧 UA 策略。不影响 NewAPI/Sub2API 聚合网关、Claude 与非 GPT 模型。 |
+| `codexAutoVersion` | `true` | 后台按基准 `0.180.0` 自动获取 npm `@openai/codex` 最新版本并校验 6 平台包一致性后更新 UA/`version` 头；手动设置 `codexVersion` 可固定版本。 |
+| `codexDropSampling` | `true` | full 指纹下删除 `temperature` / `top_p`；设为 `false` 时保留这两项。 |
 
 如果选项显示为 JSON 编辑框，修改对应的 `true` / `false` 后点击 **保存**，其余字段保持原样。
 只用原文封装时，将 `codexAutoHandoff` 设为 `false`，自动创建和跳转都会停止；

@@ -49,6 +49,11 @@ import {
 } from "./recovery.mjs"
 import { SITES, resolveSite, siteAccount } from "./sites.mjs"
 import {
+  CODEX_SESSION_BRIDGE_HEADER, applyCodexHeaders, isValidCodexVersion,
+  sessionSeedFromBody, shapeCodexBody, uuidFromSeed,
+} from "./codex-fingerprint.mjs"
+import { sharedCodexVersionManager } from "./codex-version.mjs"
+import {
   NewapiPlugin,
   Sub2apiPlugin,
   NewapiSite1,
@@ -906,6 +911,19 @@ function requiresCodexClient(model) {
   return id.startsWith("gpt-") || id.startsWith("codex-")
 }
 
+// 同网关源、POST、路径以 /responses 结尾的推理请求。
+function isCodexResponsesEndpoint(input, init, baseUrl) {
+  try {
+    const url = new URL(input?.url ?? String(input), String(baseUrl))
+    const base = new URL(String(baseUrl))
+    if (url.origin !== base.origin) return false
+    if (String(init?.method ?? input?.method ?? "POST").toUpperCase() !== "POST") return false
+    return url.pathname.replace(/\/+$/, "").endsWith("/responses")
+  } catch {
+    return false
+  }
+}
+
 function hasCurrentCodexUserAgent(userAgent) {
   const versionPattern = /^codex_cli_rs\/(\d+)\.(\d+)\.(\d+)/i
   const current = String(userAgent ?? "").match(versionPattern)
@@ -1172,43 +1190,78 @@ function recoveryFailureFromText(text) {
 //
 // 返回 true / false；探测本身失败（限流、模型已不在池子里、网络问题）返回 null，
 // 表示"这次没测出来"，调用方应保留原值而不是当成 false。
-async function probeToolSupport(baseUrl, key, model, ua) {
+// 少数上游对 stream:false 也回 SSE：探测兜底取最后一个 response 负载。
+function parseSseProbePayload(text) {
+  if (typeof text !== "string" || !text.includes("data:")) return undefined
+  let last
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith("data:")) continue
+    const data = line.slice(5).trim()
+    if (!data || data === "[DONE]") continue
+    try {
+      const value = JSON.parse(data)
+      if (value && typeof value === "object") last = value.response ?? value
+    } catch {}
+  }
+  return last
+}
+
+async function probeToolSupport(baseUrl, key, model, ua, codexProfile = null) {
   // 通用 Responses 探测无法测出 Claude Code 的工具能力。
   if (isClaudeModel(model)) return null
   try {
+    const probeBody = {
+      model,
+      input: "probe",
+      stream: false,
+      tools: [
+        {
+          type: "function",
+          name: "probe_tool",
+          description: "Tool support probe. Never call it.",
+          parameters: { type: "object", properties: {}, additionalProperties: false },
+        },
+      ],
+      tool_choice: { type: "function", name: "probe_tool" },
+      max_output_tokens: 16,
+    }
+    let body = JSON.stringify(probeBody)
+    let headers = {
+      authorization: `Bearer ${key}`,
+      "content-type": "application/json",
+      "user-agent": requestUserAgent(model, ua),
+    }
+    if (codexProfile?.enabled && requiresCodexClient(model)) {
+      const shaped = shapeCodexBody(probeBody, {
+        sessionSeed: `probe|${baseUrl}|${model}`,
+        installationId: codexProfile.installationId,
+        identitySeed: codexProfile.identitySeed,
+        requestId: randomUUID(),
+      })
+      body = shaped.bodyString
+      headers = Object.fromEntries(applyCodexHeaders(headers, shaped.meta, codexProfile).entries())
+    }
     const res = await fetch(`${baseUrl}/responses`, {
       method: "POST",
-      headers: {
-        authorization: `Bearer ${key}`,
-        "content-type": "application/json",
-        "user-agent": requestUserAgent(model, ua),
-      },
-      body: JSON.stringify({
-        model,
-        input: "probe",
-        tools: [
-          {
-            type: "function",
-            name: "probe_tool",
-            description: "Tool support probe. Never call it.",
-            parameters: { type: "object", properties: {}, additionalProperties: false },
-          },
-        ],
-        tool_choice: { type: "function", name: "probe_tool" },
-        max_output_tokens: 16,
-      }),
+      headers,
+      body,
       // 单个探测卡住不能拖垮整个模型列表
       signal: AbortSignal.timeout(20000),
     })
     const text = await res.text()
     if (res.redirected) return null
     let failure
+    let payload
     try {
-      const payload = JSON.parse(text)
+      payload = JSON.parse(text)
+    } catch {
+      payload = parseSseProbePayload(text)
+    }
+    if (payload) {
       failure = recoveryFailure(payload, res.ok ? undefined : "error")
       if (res.ok && !failure && payload?.status !== "failed") return true
-    } catch {
-      if (!res.ok) failure = { message: text }
+    } else if (!res.ok) {
+      failure = { message: text }
     }
     return rejectsToolCalls(failure, res.status) ? false : null
   } catch {
@@ -1228,8 +1281,8 @@ function validProbe(entry, now) {
     now - entry.at < (entry.value === null ? PROBE_MISS_TTL_MS : PROBE_TTL_MS)
 }
 
-function cacheKey(baseUrl, key, model) {
-  return createHash("sha256").update(JSON.stringify([baseUrl, key, model])).digest("hex")
+function cacheKey(baseUrl, key, model, profileTag = "legacy") {
+  return createHash("sha256").update(JSON.stringify([baseUrl, key, model, profileTag])).digest("hex")
 }
 
 async function probeCacheStore(directory) {
@@ -1289,13 +1342,13 @@ async function rememberProbe(store, scope, value) {
   await store.writing
 }
 
-async function toolSupportWithCache(store, baseUrl, key, model, ua, allowProbe) {
-  const scope = cacheKey(baseUrl, key, model)
+async function toolSupportWithCache(store, baseUrl, key, model, ua, allowProbe, profileTag = "legacy", codexProfile = null) {
+  const scope = cacheKey(baseUrl, key, model, profileTag)
   const cached = cachedProbe(store, scope)
   if (cached !== undefined || !allowProbe) return cached
   if (store.inFlight.has(scope)) return store.inFlight.get(scope)
   const pending = (async () => {
-    const value = await probeToolSupport(baseUrl, key, model, ua)
+    const value = await probeToolSupport(baseUrl, key, model, ua, codexProfile)
     // 探测在途时，普通请求可能已经收到明确的工具拒绝。
     if (cachedProbe(store, scope) === false) return false
     await rememberProbe(store, scope, value)
@@ -1925,12 +1978,43 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
     : options?.toolProbe === false || options?.probeToolCapabilities === false
       ? false
       : site.toolProbe === true
+  // Codex CLI 线级指纹：仅作用于本站同源 /responses 的 GPT/Codex 请求，默认开启。
+  // NewAPI/Sub2API 聚合网关不走这里，保持原样透传。
+  const codexFullEnabled = options?.codexFingerprint !== "off" && options?.codexFingerprint !== false
+  const codexFixedVersion = typeof options?.codexVersion === "string" && isValidCodexVersion(options.codexVersion)
+    ? options.codexVersion.trim() : ""
+  const codexVersionManager = sharedCodexVersionManager({
+    cacheFile: magpieDir ? joinPath(magpieDir, "codex-cli-version.json") : "",
+    fixed: codexFixedVersion,
+    autoRefresh: codexFullEnabled && options?.codexAutoVersion !== false,
+  })
+  const codexDropSampling = options?.codexDropSampling !== false
+  const codexHeaderOptions = () => ({
+    version: codexVersionManager.cliVersion,
+    osLabel: typeof options?.codexOsLabel === "string" && options.codexOsLabel.trim() ? options.codexOsLabel.trim() : undefined,
+    arch: typeof options?.codexArch === "string" && options.codexArch.trim() ? options.codexArch.trim() : undefined,
+    terminal: typeof options?.codexTerminal === "string" && options.codexTerminal.trim() ? options.codexTerminal.trim() : undefined,
+    accountId: typeof options?.codexAccountId === "string" ? options.codexAccountId.trim() : "",
+  })
+  const codexProfileTagFor = model => codexFullEnabled && requiresCodexClient(model) ? "codex-full" : "legacy"
+  const codexProbeProfile = (model, probeKey) => {
+    if (!codexFullEnabled || !requiresCodexClient(model)) return null
+    const identitySeed = `${baseUrl}|${createHash("sha256").update(String(probeKey || "")).digest("hex")}`
+    return {
+      ...codexHeaderOptions(),
+      enabled: true,
+      identitySeed,
+      installationId: uuidFromSeed(`codex-install|${identitySeed}`),
+    }
+  }
   async function applyToolSupport(models, ua) {
     const store = await probeCacheStore(magpieDir)
     await mapWithLimit(models, 4, async ({ entry, key, group }) => {
       if (isClaudeModel(entry.id)) return
       const allowProbe = toolProbeEnabled && (!group || group.source !== "dedicated" && Number(group.rate) <= 1)
-      const supported = await toolSupportWithCache(store, baseUrl, key, entry.id, ua, allowProbe)
+      const supported = await toolSupportWithCache(
+        store, baseUrl, key, entry.id, ua, allowProbe, codexProfileTagFor(entry.id), codexProbeProfile(entry.id, key),
+      )
       if (typeof supported !== "boolean") return
       setToolSupport(entry, supported)
       if (!supported) entry.tag = "曾拒绝工具调用"
@@ -1953,6 +2037,16 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
           return [id, entry]
         })),
       }
+    },
+
+    // 把 Magpie 会话 ID 桥接进 loader.fetch；只写给本供应商卡片，出站前剥掉。
+    "chat.headers": async (input, output) => {
+      const pid = String(input?.message?.model?.providerID || input?.provider?.info?.id || "")
+      if (!pid || pid !== providerId) return
+      const sid = String(input?.sessionID || input?.message?.sessionID || input?.session?.id || "").trim()
+      if (!sid) return
+      output.headers = output.headers || {}
+      output.headers[CODEX_SESSION_BRIDGE_HEADER] = sid
     },
 
     auth: {
@@ -2620,11 +2714,22 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
         const auth = await getAuth()
         const key = apiKeyOf(auth)
         if (!key) return {}
+        const codexIdentitySeed = `${baseUrl}|${createHash("sha256").update(String(key)).digest("hex")}`
+        const codexInstallationId = uuidFromSeed(`codex-install|${codexIdentitySeed}`)
         return {
           baseURL: baseUrl,
           apiKey: key,
           async fetch(input, init) {
             const headers = new Headers(init?.headers ?? input?.headers)
+            // 在任何会话头改写前固定入站会话身份，避免后续别名/指纹反推自身。
+            const bridgeSession = String(headers.get(CODEX_SESSION_BRIDGE_HEADER) ?? "").trim()
+            headers.delete(CODEX_SESSION_BRIDGE_HEADER)
+            const inboundSessionSeed = [
+              bridgeSession, headers.get("session-id"), headers.get("session_id"),
+              headers.get("x-session-id"), headers.get("thread-id"), headers.get("x-opencode-session"),
+            ].map(value => String(value ?? "").trim()).find(Boolean) || ""
+            // 每个逻辑请求一个新 request-id；本次请求内的所有自动重试复用它。
+            const codexRequestId = randomUUID()
             const credentialAllowed = sameOriginAsBase(input, baseUrl)
             const currentAuth = await getAuth()
             const currentKey = apiKeyOf(currentAuth)
@@ -2653,6 +2758,9 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
             let toolScope
             let requestModel = ""
             let requestCredential = ""
+            let hasResponsesInput = false
+            let codexProfileActive = false
+            let codexApplied = false
             let encode
             let canPack = false
             let maxRequested = false
@@ -2679,6 +2787,27 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
               if (headers.has("x-session-id")) headers.set("x-session-id", batchSessionUuid(batchSeed, "x-session-id", index))
               if (headers.has("session_id")) headers.set("session_id", batchSessionUuid(batchSeed, "session_id", index))
             }
+            const applyCodexShaping = () => {
+              codexApplied = false
+              if (!codexProfileActive) return
+              const parsedBody = JSON.parse(serialized)
+              const activeBatch = batchEnabled && Number.isSafeInteger(batchIndex) && batchIndex >= 1
+              const activeAlias = sessionContinuityActive && !batchEnabled ? (lastSentAlias || currentAlias || "") : ""
+              const sessionSeed = activeBatch
+                ? `${batchSeed}|batch|${batchIndex}`
+                : activeAlias || inboundSessionSeed || sessionSeedFromBody(parsedBody)
+              const shaped = shapeCodexBody(parsedBody, {
+                sessionSeed,
+                sessionId: activeAlias || undefined,
+                installationId: codexInstallationId,
+                identitySeed: codexIdentitySeed,
+                requestId: codexRequestId,
+                dropSampling: codexDropSampling,
+              })
+              serialized = shaped.bodyString
+              applyCodexHeaders(headers, shaped.meta, codexHeaderOptions())
+              codexApplied = true
+            }
             const serializeRequest = async (extras = {}, index = batchIndex, aliasInfo = undefined) => {
               const useContinuity = sessionContinuityActive && !batchEnabled
               serialized = normalizeResponsesBody(originalText, {
@@ -2697,8 +2826,9 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                 serialized = JSON.stringify(applySessionAlias(headers, JSON.parse(serialized), alias))
                 lastSentAlias = alias
               }
-              body = encode(serialized)
               applyBatchHeaders(index)
+              applyCodexShaping()
+              body = encode(serialized)
             }
             const packingOptions = async () => {
               const learnedTurns = scope ? await turnLimits.get(scope) : undefined
@@ -2758,6 +2888,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                 maxRequested = preserveMax && !claudeRequest &&
                   (requestedEffort === "max" || requestedEffort === "ultra")
                 if (parsed && typeof parsed === "object" && "input" in parsed) {
+                  hasResponsesInput = true
                   canPack = Array.isArray(parsed.input) && (parsed.input.filter(item => item?.role === "user").length > 1 ||
                     countResponsesModelTurns(parsed.input) > 0)
                   const url = input?.url ?? String(input)
@@ -2776,7 +2907,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                       isResponsesPost(input, init, baseUrl) &&
                       Array.isArray(parsed.tools) &&
                       parsed.tools.some(tool => tool?.type === "function" || tool?.type === "custom")) {
-                    toolScope = cacheKey(baseUrl, credential, parsed.model)
+                    toolScope = cacheKey(baseUrl, credential, parsed.model, codexProfileTagFor(parsed.model))
                   }
                 }
               } catch {}
@@ -2838,12 +2969,14 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                   if (parsedForSession && typeof parsedForSession === "object" &&
                       (Array.isArray(parsedForSession.input) || typeof parsedForSession.input === "string") &&
                       isResponsesPost(input, init, baseUrl)) {
-                    sessionKey = `${baseUrl}|${sessionIdentityKey(headers, parsedForSession)}`
+                    sessionKey = `${baseUrl}|${inboundSessionSeed ? `hdr:${inboundSessionSeed}` : sessionIdentityKey(headers, parsedForSession)}`
                     currentAlias = sessionAliasPool.reserve(sessionKey).alias
                     sessionContinuityActive = true
                   }
                 } catch {}
               }
+              codexProfileActive = codexFullEnabled && credentialAllowed && !claudeRequest && !multipart &&
+                hasResponsesInput && requiresCodexClient(requestModel) && isCodexResponsesEndpoint(input, init, baseUrl)
               await serializeRequest()
               replayable = true
 
@@ -2886,7 +3019,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                 (sentKey === currentKey || sentKey === key) && !routedGroupKey) {
               return primaryKeyUnavailableResponse(site, Object.keys(routing.groupKeys ?? {}).length > 0)
             }
-            if (!claudeRequest) headers.set("user-agent", requestUserAgent(requestModel, headers.get("user-agent"), userAgent))
+            if (!claudeRequest && !codexApplied) headers.set("user-agent", requestUserAgent(requestModel, headers.get("user-agent"), userAgent))
             // fetch 不会像 Authorization 一样自动从跨域重定向移除 x-api-key。
             const redirect = headers.has("x-api-key") ? "manual" : init?.redirect
 
@@ -3218,8 +3351,9 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                       (!isTurnLimit(limits.maxTurns) || packedUsers <= limits.maxTurns)) {
                     turnRetried = true
                     serialized = retry
-                    body = encode(retry)
                     applyBatchHeaders(batchIndex)
+                    applyCodexShaping()
+                    body = encode(serialized)
                     if (res.body) await res.body.cancel().catch(() => {})
                     continue
                   }

@@ -367,10 +367,10 @@ test.each([true, false])("GPT 请求保持 Codex 身份，UA 拒绝后仍只允�
     if (users > 20) return exceeded(20)
     return uaError()
   }, async () => {
-    const response = await send(await loader({ userAgent: "claude" }), 21)
+    const response = await send(await loader({ userAgent: "claude", codexAutoVersion: false }), 21)
     expect(response.status).toBe(403)
     expect(sent.map(item => item.users)).toEqual(uaFirst ? [21] : [21, 16])
-    expect(sent.every(item => item.ua === "codex_cli_rs/0.178.0")).toBe(true)
+    expect(sent.every(item => item.ua === "codex_cli_rs/0.180.0 (Mac OS 26.5.2; arm64) Apple_Terminal/455")).toBe(true)
   })
 })
 

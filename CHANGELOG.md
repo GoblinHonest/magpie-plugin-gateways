@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.20.0
+
+### Added
+
+- **11 个内置站点默认启用完整 Codex CLI 线级指纹（`codexFingerprint: "full"`）**：参考 `magpie-cli-identity`，对同源 `gpt-*` / `codex-*` 的 `/responses` 请求统一打 `user-agent`（基准 `0.180.0`）/`version`/`originator`、`session-id`/`thread-id`/`x-client-request-id`/`x-codex-*` 全套请求头；请求体删除 `temperature`/`top_p`、`max_output_tokens`/`max_completion_tokens`（及 `previous_response_id`/`user`/`safety_identifier`），`prompt_cache_key` 与会话对齐，`prompt_cache_options` 有则透传、无则补 `{ "ttl": "30m" }`。显式非流式（方案 A）保持 `stream: false` 与 `accept: application/json`。`x-client-request-id` 每个逻辑请求不同 UUID、内部重试保持不变。设为 `codexFingerprint: "off"` 可恢复旧 UA 策略。
+- **Codex 版本后台自动更新（`codexAutoVersion: true`）**：新增 `codex-version.mjs` 共享版本管理器，定时查询 npm `@openai/codex` 最新版并校验 6 个平台包版本一致（≥ `0.178.0`），落盘缓存 `codex-cli-version.json`，失败保留旧版本；手动指定 `codexVersion` 时锁定不刷新。
+- 工具能力探测请求同步带 Codex 指纹与方案 A 非流式契约，探测缓存 key 按指纹模式隔离；内部桥接头 `x-magpie-gw-session` 仅按 providerID 作用于内置站点并在出站前剥离。
+- NewAPI / Sub2API 聚合网关（`gateways.mjs`）指纹逻辑不变，保持透传。
+
 ## 0.19.1 (2026-12-29)
 
 ### Changed

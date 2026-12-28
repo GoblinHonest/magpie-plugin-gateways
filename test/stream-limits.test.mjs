@@ -300,11 +300,11 @@ test("GPT 模型的 HTTP 403 SSE 客户端拒绝保留 Codex 身份", async () =
     return uas.length === 1 ? response(event("error", { error: { code: "client_not_allowed" } }), 403)
       : response(completed)
   }, async () => {
-    const loader = await client({ historyPacking: false, userAgent: "claude" })
+    const loader = await client({ historyPacking: false, userAgent: "claude", codexAutoVersion: false })
     const result = await send(loader, 2)
     expect(result.status).toBe(403)
     expect(await result.text()).toContain("client_not_allowed")
-    expect(uas).toEqual(["codex_cli_rs/0.178.0"])
+    expect(uas).toEqual(["codex_cli_rs/0.180.0 (Mac OS 26.5.2; arm64) Apple_Terminal/455"])
   })
 })
 
