@@ -1010,7 +1010,7 @@ function batchSessionUuid(seed, tag, index) {
 // 把 Responses 请求体改写成网关能接受的形式。
 function normalizeResponsesBody(text, {
   historyPacking = true, maxTurns, maxModelTurns, preserveMax = false, dropUltra = false, expandCompaction = false,
-  forceXhigh = false, aggressive = false, userInputOnly = false, repackQuantum, batch, losslessFold,
+  forceXhigh = false, aggressive = false, userInputOnly = false, repackQuantum, packTriggerModelTurns, batch, losslessFold,
 } = {}) {
   let body
   try {
@@ -1100,7 +1100,7 @@ function normalizeResponsesBody(text, {
       retainTurns: 8,
     })
   } else if (historyPacking && !batched) {
-    body.input = packResponsesHistory(body.input, maxTurns, maxModelTurns, repackQuantum)
+    body.input = packResponsesHistory(body.input, maxTurns, maxModelTurns, { quantum: repackQuantum, triggerModelTurns: packTriggerModelTurns })
   }
   return JSON.stringify(body)
 }
@@ -2921,6 +2921,8 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
               const maxModelTurns = learnedBudget !== undefined ? learnedBudget : presetBudget
               return {
                 historyPacking, maxTurns, maxModelTurns, preserveMax, dropUltra: site.dropUltra === true,
+                packTriggerModelTurns: presetTurnLimits && Number.isSafeInteger(site.packTriggerModelTurns)
+                  ? site.packTriggerModelTurns : undefined,
                 expandCompaction: site.compactGuard === true, repackQuantum,
                 userInputOnly: userTurnLimit?.includeToolResults === false,
               }

@@ -143,6 +143,8 @@ export function packResponsesHistory(input, maxTurns, maxModelTurns, quantumOrOp
     ? quantumOrOptions.quantum : quantumOrOptions
   const userInputOnly = typeof quantumOrOptions === "object" && quantumOrOptions !== null
     ? quantumOrOptions.userInputOnly === true : false
+  const triggerModelTurns = typeof quantumOrOptions === "object" && quantumOrOptions !== null
+    ? quantumOrOptions.triggerModelTurns : undefined
   const userLimit = isTurnLimit(maxTurns)
   const modelLimit = Number.isSafeInteger(maxModelTurns) && maxModelTurns >= 0
   if (!Array.isArray(input)) return input
@@ -173,7 +175,13 @@ export function packResponsesHistory(input, maxTurns, maxModelTurns, quantumOrOp
   }
   // 打包会改写 input 开头，前缀缓存随即失效，所以只在真的要碰到上限时才打包：
   // 提前留出 MARGIN 条就开始打包的话，此后每一轮都会重打包，缓存永远打不中。
-  const modelPacking = modelLimit && models.length >= Math.max(1, maxModelTurns)
+  // 可单独设置更紧的预设触发阈值（如 OmniAI / KEY RUO 第 85 条模型条目即压缩），
+  // 同时不超过当前生效预算（学习值更小时按学习预算触发）。
+  const modelTrigger = modelLimit
+    ? (Number.isSafeInteger(triggerModelTurns) && triggerModelTurns >= 0
+      ? Math.min(triggerModelTurns, maxModelTurns) : maxModelTurns)
+    : undefined
+  const modelPacking = modelTrigger !== undefined && models.length >= Math.max(1, modelTrigger)
   if ((!userLimit || users.length <= maxTurns) && !modelPacking) return input
 
   let cut = 0
@@ -189,13 +197,13 @@ export function packResponsesHistory(input, maxTurns, maxModelTurns, quantumOrOp
     // 上限很小时缩小粒度，避免把保留量压到 1 条。
     const step = Math.max(MIN_REPACK_QUANTUM, Math.min(
       Number.isSafeInteger(quantum) && quantum > 0 ? quantum : REPACK_QUANTUM,
-      Math.max(1, Math.floor(maxModelTurns / 4)),
+      Math.max(1, Math.floor(modelTrigger / 4)),
     ))
-    const keep = maxModelTurns > 0 ? Math.max(1, maxModelTurns - step) : 0
+    const keep = modelTrigger > 0 ? Math.max(1, modelTrigger - step) : 0
     const exactModels = keep > 0 ? Math.max(0, models.length - keep) : models.length
     // 对齐后的边界不能把剩余条数顶到上限之上，否则这次打包等于没做。
     const alignedModels = Math.floor(exactModels / step) * step
-    const archivedModels = alignedModels > 0 && models.length - alignedModels <= maxModelTurns
+    const archivedModels = alignedModels > 0 && models.length - alignedModels <= modelTrigger
       ? alignedModels
       : exactModels
     // 零预算时保留最新的用户请求（它还没被模型处理过），其余全部归档。

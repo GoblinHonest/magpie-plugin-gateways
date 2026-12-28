@@ -50,6 +50,8 @@ export const SITES = Object.freeze({
     // 上游按会话限制模型回复轮数：实测提示「当前会话模型已回复 100 轮，达到上限」。
     // 打包时由 repackQuantum 对齐留出余量，在触顶前提前压缩历史。
     turnLimit: Object.freeze({ unit: "model", max: 100 }),
+    // 提前到第 85 条模型输出条目即触发压缩（step=15 时首次归档 15 条、保留 70 条原生）。
+    packTriggerModelTurns: 85,
     // 有签到：额度刷新时顺带补签。
     autoCheckin: true,
   }),
@@ -137,8 +139,10 @@ export const SITES = Object.freeze({
     baseUrl: "https://api.keyruo.com/v1",
     panelSite: "https://api.keyruo.com",
     // 没有签到活动；上游按会话限制模型回复轮数（实测提示 105 轮）。
-    // 这里把已知上限交给打包器，提前压缩历史，留出 5 轮余量。
+    // 这里把已知上限交给打包器；压缩触发提前到第 85 条模型输出条目。
     turnLimit: Object.freeze({ unit: "model", max: 105 }),
+    // 第 85 条模型输出条目即触发压缩（step=15 时首次归档 15 条、保留 70 条原生）。
+    packTriggerModelTurns: 85,
     panelUsageAuthoritative: true,
   }),
   pirten: Object.freeze({

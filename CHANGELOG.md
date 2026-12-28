@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.21.2
+
+### Changed
+
+- **OmniAI 与 KEY RUO 压缩触发提前到第 85 条模型输出条目**：新增站点级 `packTriggerModelTurns`（这两站默认 `85`），`packResponsesHistory` 在累计模型输出条目 `>= 85` 时即首次打包（默认量子 `15` 下首次归档 15 条、保留 70 条原生条目，后续按 15 条步长阶梯前移）。上游预设上限（OmniAI 100、KEY RUO 105）与学习到的更紧预算仍作为安全预算生效；`presetTurnLimits: false` 时关闭该预设触发，仅按上游反馈学习压缩。其他站点压缩行为不变。
+
 ## 0.21.1
 
 ### Changed
