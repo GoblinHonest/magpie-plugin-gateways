@@ -38,7 +38,7 @@ import { createTurnLimitCache, isTurnLimit, parseTurnFeedback, turnLimitScope } 
 import { bufferStreamResponse, inspectStreamTurnLimit } from "./stream-limits.mjs"
 import { expandPirtenCompactionItems, isPirtenCompactRequest } from "./pirten-compact.mjs"
 import {
-  SessionAliasPool, applySessionAlias, enforcePirtenTokenBudget, estimatePirtenTokens,
+  SessionAliasPool, applySessionAlias, enforcePirtenTokenBudget, estimatePirtenTokens, estimateContextBudgetTokens,
   foldPirtenLosslessHistory, isPirtenCallLimitMessage, isPirtenContextLimitMessage,
   isPirtenTurnLimitMessage, sessionIdentityKey,
 } from "./pirten-continuity.mjs"
@@ -1010,7 +1010,7 @@ function batchSessionUuid(seed, tag, index) {
 // 把 Responses 请求体改写成网关能接受的形式。
 function normalizeResponsesBody(text, {
   historyPacking = true, maxTurns, maxModelTurns, preserveMax = false, dropUltra = false, expandCompaction = false,
-  forceXhigh = false, aggressive = false, userInputOnly = false, repackQuantum, packTriggerModelTurns, batch, losslessFold,
+  forceXhigh = false, aggressive = false, userInputOnly = false, repackQuantum, packTriggerModelTurns, tokenFold, batch, losslessFold,
 } = {}) {
   let body
   try {
@@ -1101,8 +1101,14 @@ function normalizeResponsesBody(text, {
     })
   } else if (historyPacking && !batched) {
     body.input = packResponsesHistory(body.input, maxTurns, maxModelTurns, { quantum: repackQuantum, triggerModelTurns: packTriggerModelTurns })
-  }
-  return JSON.stringify(body)
+  } else if (tokenFold && !batched) {
+    const { input: _foldInput, ...settings } = body
+    body.input = enforcePirtenTokenBudget(body.input, {
+      overheadTokens: estimateContextBudgetTokens(settings),
+      maxTokens: tokenFold.budgetTokens,
+      estimate: estimateContextBudgetTokens,
+    })
+  }  return JSON.stringify(body)
 }
 
 // 上游明确拒绝 max 档位时（而不是静默忽略），才把这次请求降级到 xhigh。
@@ -1976,6 +1982,12 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
   // 无损检查点折叠 + 会话别名轮换：Pirten 默认开启（可 sessionContinuity: false 关闭）。
   const sessionContinuity = site.sessionContinuity === true && options?.sessionContinuity !== false
   const pirtenMaxInputTokens = Number(options?.pirtenMaxInputTokens) > 0 ? Number(options.pirtenMaxInputTokens) : 170000
+  // 仅站点声明 tokenFold（OpenMinds）时启用；conversationLimits 保持 false 不影响轮数学习/打包。
+  const openmindsTokenFold = site.tokenFold && options?.openmindsTokenFold !== false &&
+    Number(options?.openmindsTokenBudget) !== 0
+    ? { budgetTokens: Math.min(300000, Math.max(100000,
+        Number(options?.openmindsTokenBudget) > 0 ? Number(options.openmindsTokenBudget) : site.tokenFold.budgetTokens)) }
+    : undefined
   const sessionAliasPool = options?.sessionAliasPool instanceof SessionAliasPool
     ? options.sessionAliasPool : defaultSessionAliasPool
   // 归档边界按 repackQuantum 对齐（默认 15，实际上限为预算的 1/4）。
@@ -2923,6 +2935,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                 historyPacking, maxTurns, maxModelTurns, preserveMax, dropUltra: site.dropUltra === true,
                 packTriggerModelTurns: presetTurnLimits && Number.isSafeInteger(site.packTriggerModelTurns)
                   ? site.packTriggerModelTurns : undefined,
+                tokenFold: openmindsTokenFold,
                 expandCompaction: site.compactGuard === true, repackQuantum,
                 userInputOnly: userTurnLimit?.includeToolResults === false,
               }

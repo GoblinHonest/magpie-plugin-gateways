@@ -334,6 +334,21 @@ export function estimatePirtenTokens(value) {
   return Math.ceil(cjk * 1.1 + (s.length - cjk) * 0.29)
 }
 
+// 供 token 预算触发估算使用：encrypted_content 每条按固定 256 token 折算、剔除 client_metadata，
+// 避免 base64 密文长度把预算撑爆导致误压（归档内密文本就会被剥除，此处与实际发送体积一致）。
+export function estimateContextBudgetTokens(value) {
+  let encryptedCount = 0
+  const json = typeof value === "string" ? value : JSON.stringify(value ?? "", (key, field) => {
+    if (key === "encrypted_content" && typeof field === "string") {
+      encryptedCount++
+      return ""
+    }
+    if (key === "client_metadata") return undefined
+    return field
+  })
+  return estimatePirtenTokens(json) + encryptedCount * 256
+}
+
 const ARCHIVE_TOOL_HEAD = 400
 const ARCHIVE_TOOL_TAIL = 400
 
@@ -397,10 +412,11 @@ export function enforcePirtenTokenBudget(input, {
   targetTokens,
   retainTurns = 8,
   maxTailTurns = 40,
+  estimate = estimatePirtenTokens,
 } = {}) {
   if (!Array.isArray(input) || input.length < 4) return input
   const max = Math.max(2000, Math.floor(Number(maxTokens) || 170000))
-  const totalEstimate = overheadTokens + estimatePirtenTokens(JSON.stringify(input))
+  const totalEstimate = overheadTokens + estimate(input)
   if (totalEstimate <= max) return input
 
   const target = Math.min(Math.floor(max * 0.72), targetTokens ?? Infinity)
@@ -424,8 +440,8 @@ export function enforcePirtenTokenBudget(input, {
   const runStarts = []
   for (let i = 0; i < n; i++) {
     lines[i] = budgetArchiveLines(flatItems[i])
-    lineTokens[i] = lines[i].reduce((acc, l) => acc + estimatePirtenTokens(l), 0)
-    itemTokens[i] = estimatePirtenTokens(JSON.stringify(flatItems[i]))
+    lineTokens[i] = lines[i].reduce((acc, l) => acc + estimate(l), 0)
+    itemTokens[i] = estimate(flatItems[i])
     const m = isModelItem(flatItems[i])
     modelFlags[i] = m
     if (m && (i === 0 || !modelFlags[i - 1])) runStarts.push(i)
@@ -439,7 +455,7 @@ export function enforcePirtenTokenBudget(input, {
   }
   for (let i = 0; i < n; i++) prefixLines[i + 1] = prefixLines[i] + lineTokens[i] + 16
 
-  const wrapperTokens = estimatePirtenTokens(PIRTEN_CHECKPOINT_HEADER + PIRTEN_CHECKPOINT_FOOTER) + 32
+  const wrapperTokens = estimate(PIRTEN_CHECKPOINT_HEADER + PIRTEN_CHECKPOINT_FOOTER) + 32
   const costAt = cut => Math.ceil(prefixLines[cut] * 1.06) + wrapperTokens + Math.ceil(suffixItems[cut] * 1.08)
 
   // 候选切点：模型段起点（不拆 reasoning/tool_call 连续段），同时约束原生尾部模型轮 <= maxTailTurns

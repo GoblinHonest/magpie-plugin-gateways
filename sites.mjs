@@ -121,6 +121,9 @@ export const SITES = Object.freeze({
     // 有每日领取：额度刷新时在 23:59 窗口内顺带补领。
     autoCheckin: true,
     conversationLimits: false,
+    // 按 token 预算折叠为检查点（26 万触发，压至约 72% 低水位）；独立于轮数逻辑
+    // （conversationLimits 仍为 false），可用 openmindsTokenFold:false 关闭。
+    tokenFold: Object.freeze({ budgetTokens: 260000 }),
     panelUsageAuthoritative: true,
   }),
   agi: Object.freeze({

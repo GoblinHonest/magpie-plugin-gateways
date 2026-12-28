@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.21.3
+
+### Added
+
+- **OpenMinds 默认开启按 token 预算的检查点折叠**：参考 `xingchi-turn-guard` 的安全余量（上游 32 万上下文，默认 26 万触发），仅作用于 OpenMinds 同源 Responses `input` 请求，默认 `openmindsTokenBudget: 260000`（限制 10万–30万），超预算后一次压到 72% 低水位并限制原生尾部模型轮 ≤ 40。`openminds.conversationLimits: false` 保持不变（不开启轮数学习/轮数打包/502 转走），可用 `openmindsTokenFold: false` 或 `openmindsTokenBudget: 0` 关闭。实现直接复用现有 `enforcePirtenTokenBudget`（新增可选 `estimate` 参数，默认参数不变故 Pirten 行为不变），保留用户原文、归档旧工具输出头尾摘录并剥离旧密文；`estimateContextBudgetTokens` 对 `encrypted_content` 按每条 256 token 折算避免密文高估。
+
 ## 0.21.2
 
 ### Changed

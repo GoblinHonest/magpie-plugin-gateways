@@ -507,9 +507,14 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
 - KEY RUO 带一个模型轮数预设 105：上游报错为“当前会话模型已回复 105 轮，达到上限”。
   该站也可能把这类错误报成 `invalid_request_error`，插件会按消息里的中英文轮数措辞识别并学习。
   自 `0.21.2` 起与 OmniAI 一样按 `packTriggerModelTurns: 85` 在第 85 条模型输出条目触发压缩（保留 70 条原生）。
-- AGI 带一个模型轮数预设 105：上游报错同为“当前会话模型已回复 105 轮，达到上限”。
-  与 KEY RUO 同样按 105 轮提前打包，并从 `invalid_request_error` 消息里学习更紧的上限。
-- **Pirten 长会话续跑（`sessionContinuity: true` 默认开启，Pirten 专属）**：
+- **OpenMinds 按 token 预算折叠（`0.21.3` 起默认开启）**：参考 `xingchi-turn-guard` 的安全余量口径，OpenMinds 上游
+  上下文上限约 32 万 token，默认在估算上下文达到 **`openmindsTokenBudget: 260000`**（26 万，可调范围 10万–30万）时触发
+  检查点折叠，一次压到预算的 72% 低水位（约 18.7 万）并限制原生可见尾部模型轮 ≤ 40，高低水位之间不再频繁重写以命中前缀缓存。
+  只作用于 Responses `input` 请求；`conversationLimits: false` 保持不变（仍不做轮数学习、轮数打包与长会话 502 转走）。
+  折叠产物复用现有的 JSONL 检查点格式：**保留全部用户原文**，把归档区旧工具输出截为头尾各 400 字符摘录、剥离归档内旧
+  `encrypted_content` 密文并将超大内联 `data:` 媒体在归档中替换为占位说明（从而真正减少上游输入 token，而不是把纯文本
+  换个 JSON 容器装起来）；触发估算时对 `encrypted_content` 按每条 256 token 折算，避免 base64 密文长度造成误压。
+  可用 `openmindsTokenFold: false`（或 `openmindsTokenBudget: 0`）关闭，其他站点不受影响。- **Pirten 长会话续跑（`sessionContinuity: true` 默认开启，Pirten 专属）**：
   上游实测确认 Pirten 有**两种彼此独立**的单会话硬上限，且客户端是 ZCode 等编程 Agent 时 Codex Stop 钩子不会触发：
   1. **累计 API 调用上限**：`Pirten: 本会话累计调用已达 100 次上限，请新开会话继续（前面已合格记录不受影响）`（HTTP 400 或 429，200 流式 `response.failed` 帧同样识别）。上游按会话标识累计请求次数，**换别名即可重置计数**：
      - 每累计 **90 次**请求对同一会话主动轮换一次会话别名（同步改写 `session_id`、`x-session-id`、`prompt_cache_key`，并同步已存在的 `session-id`/`thread-id` 等头），**完整保留原始 `input` 历史与原生工具记录**；
@@ -775,6 +780,8 @@ Magpie 三项的响应头及对应的用量记录均确认服务商为 `xingchi`
 | `codexHandoffDirectPirten` | `false` | 允许 Codex 自动续接钩子处理不经 Magpie、直接以 `OpenAI` provider 连 `api.pirten.com`（或 `free.pirten.com`）的会话（需配合钩子参数 `--direct-pirten`）。 |
 | `presetTurnLimits` | `true` | 使用站点已知的模型轮数上限提前压缩（星驰 100、AGI 105 按上限预算提前；OmniAI 与 KEY RUO 在 `0.21.2` 起按 `packTriggerModelTurns: 85` 提前到第 85 条模型输出条目触发，预算仍受上限与学习值约束；归档均按 `repackQuantum` 对齐留余量）。设为 `false` 后只按上游报错动态学习。 |
 | `batchSwitching` | `false` | 执行批次切换（可选）：每约 20 次工具调用改写为任务摘要 + 最近 10 对原生工具并轮换会话标识。所有站点默认关闭，显式设为 `true` 开启。 |
+| `openmindsTokenFold` | `true` | OpenMinds 专属 Responses 按 token 预算无损折叠开关；设为 `false` 关闭。 |
+| `openmindsTokenBudget` | `260000` | OpenMinds 触发折叠的估算 token 预算（超预算后折叠至 72% 低水位）（范围 100000–300000；设 `0` 关闭折叠），触发时计入 `instructions`/`tools` 开销。 |
 | `repackQuantum` | `15` | 归档边界对齐粒度（模型条目）。粒度越大同一归档撑得越久、前缀缓存命中更久；实际上限为预算的 1/4。 |
 | `routeAwayLongSessions` | `true` | 路由区分：限轮数供应商上打包后仍超预算、或关打包撞限时，零输出 502 让路由组换不限轮数成员。设为 `false` 后恢复原样透传轮次错误。仅影响启用轮次限制的供应商。 |
 | `upstreamRecovery` | `false` | 上游故障有界恢复（仅同源 GPT POST /responses 且未交付输出前重试临时错误/loop/连接级失败；默认仅 loop 与连接级失败各补一次）。设为 `true` 时临时错误最多再试两次、总退避 ≤15 秒。 |
