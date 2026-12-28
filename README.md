@@ -1,4 +1,7 @@
-# magpie-plugin-gateways
+# magpie-plugin-gateways-plus
+
+> 本仓库是 `kaipol/magpie-plugin-gateways` 的二开分支，包名 ID 为 **`magpie-plugin-gateways-plus`**（与官方原版包名不同，不会被原版安装/自动更新覆盖）。
+> **二选一安装即可**：本包与原版共用同一组供应商 id（`xingchi`、`pirten` 等）；若同时安装两者，Magpie 会把它视为“两个插件服务同一供应商”，需要手动 `prefer` 选择其中一个。
 
 星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO、Pirten 与 JarvisAI 编程网关的 magpie / OpenCode 供应商插件。
 
@@ -273,7 +276,7 @@ JarvisAI 福利签到（`/perks/` 页面背后的接口，同样直接返回 JSO
 网关按 UA 第一段放行客户端，UA 就是「用哪个客户端身份访问网关」：
 
 ```sh
-magpie plugin options magpie-plugin-gateways '{"userAgent":"claude"}'
+magpie plugin options magpie-plugin-gateways-plus '{"userAgent":"claude"}'
 ```
 
 可用预设：`opencode`（默认）、`claude`、`cline`、`cursor`、`omp`、`pi`、`kilo`、`roo`，
@@ -380,13 +383,13 @@ UA 就是「用哪个客户端身份访问网关」，所以插件把它做成�
 
 ```sh
 # 预设名（客户端名 + 该客户端的真实版本格式）
-magpie plugin options magpie-plugin-gateways '{"userAgent":"claude"}'
+magpie plugin options magpie-plugin-gateways-plus '{"userAgent":"claude"}'
 
 # 或完整的 UA 字符串
-magpie plugin options magpie-plugin-gateways '{"userAgent":"claude-cli/2.1.327 (external, cli)"}'
+magpie plugin options magpie-plugin-gateways-plus '{"userAgent":"claude-cli/2.1.327 (external, cli)"}'
 
 # Codex CLI（下面的版本号应和本机 `codex --version` 一致）
-magpie plugin options magpie-plugin-gateways '{"userAgent":"codex_cli_rs/0.178.0"}'
+magpie plugin options magpie-plugin-gateways-plus '{"userAgent":"codex_cli_rs/0.178.0"}'
 ```
 
 可用预设：

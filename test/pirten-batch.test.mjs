@@ -79,6 +79,8 @@ function send(client, input, headers = {}, extraBody = {}) {
 }
 
 test("Pirten 是独立供应商，无签到，默认保留原会话并配置 100 轮上限与 78 轮/180K 交接阈值", async () => {
+  // 包名 ID 与官方原版 magpie-plugin-gateways 隔离，避免安装/更新时互相覆盖
+  expect(pkg.name).toBe("magpie-plugin-gateways-plus")
   const site = SITES.pirten
   expect(site.baseUrl).toBe(base)
   expect(site.checkin).toBeUndefined()

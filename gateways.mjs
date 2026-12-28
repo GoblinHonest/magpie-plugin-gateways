@@ -144,7 +144,7 @@ function sitesOf(options, tell, kind = "newapi") {
   const seenIds = new Set([defaultId])
   const seenBase = new Map()
   for (const [i, { s, forced }] of raw.entries()) {
-    const why = (m) => tell && console.error(`magpie-plugin-gateways: sites entry left out: ${m}`)
+    const why = (m) => tell && console.error(`magpie-plugin-gateways-plus: sites entry left out: ${m}`)
     const entryKind = forced ?? siteKind(s)
     if (entryKind === null) {
       why(`unknown kind "${String(s?.kind ?? s?.type ?? "")}" (use newapi or sub2api)`)
