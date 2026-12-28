@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.21.1
+
+### Changed
+
+- 插件在 Magpie 中的显示名称（`magpie.name`）由 11 个站点名的拼接改为 **`Gateways Plus`**（包名 ID `magpie-plugin-gateways-plus` 与各供应商 ID 均不变）。
+
 ## 0.21.0
 
 ### Added
