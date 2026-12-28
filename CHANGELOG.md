@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.21.0
+
+### Added
+
+- **11 个内置站点默认启用完整 Claude Code 线级指纹（`claudeFingerprint: "full"`）**：参考 `magpie-cli-identity`，对同源 `claude-*` 模型的 `/v1/messages` 与 `/v1/messages/count_tokens` POST 请求统一打 `claude-cli/<版本> (external, cli)` UA、`x-app: cli`、`anthropic-version`、动态排序的 `anthropic-beta`、Stainless 请求头与 `x-claude-code-session-id`；请求体构造带 `cch`（xxHash64）签名的 billing 块与 `You are Claude Code, Anthropic's official CLI for Claude.` 身份块（保留调用方 `system`）、固定会话日期的 `currentDate` reminder、符合 `{device_id, account_uuid, session_id}` 结构的 `metadata.user_id` 与 thinking 对应 `context_management`。设为 `claudeFingerprint: "off"` 可恢复旧的 UA 保留与补身份句策略。
+- **鉴权与缓存安全**：full 模式在分组 key 选定后仅保留单一生效鉴权头（`x-api-key` 或 `Authorization: Bearer`），不发送 `oauth-2025-04-20` beta（除非显式 `claudeOAuthBetas: true`）；调用方已有 `cache_control` 断点时不额外加标记；显式 `stream: false` 保持非流式与 `accept: application/json`；`x-magpie-gw-session` 桥接头出站前剥离；`/v1/messages` 不做盲目连接重试避免重复计费；403 不降级其他客户端身份。
+- **Claude Code 版本后台自动更新（`claudeAutoVersion: true`）**：新增 `claude-version.mjs`，基准 `2.1.354`，定时拉取 npm `@anthropic-ai/claude-code` 最新版并校验 8 个平台包版本精确一致后替换，落盘缓存 `claude-code-version.json`，失败保留旧版本；手动指定 `claudeVersion` 时锁定不刷新。
+- NewAPI / Sub2API 聚合网关（`gateways.mjs`）不在 Claude 指纹覆盖范围，保持原样透传。
+
 ## 0.20.0
 
 ### Added

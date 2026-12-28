@@ -453,11 +453,25 @@ magpie plugin options magpie-plugin-gateways-plus '{"userAgent":"codex_cli_rs/0.
 注意：`insufficient dedicated balance for this group` 也是 403，但那是分组专属额度为 0，
 换 UA 无解，与客户端门禁无关。
 
-Claude 模型走 Anthropic Messages。星驰只放行系统提示里带 Claude Code 身份的 Claude 请求
-（实测与 UA、请求头无关），所以发往星驰的 Claude 请求如果没有带，插件会在 Messages 的
-`system` 或 Responses 的 `instructions` 最前面补上 `You are Claude Code, Anthropic's official CLI for Claude.`；
-真 Claude Code 自带这句，原样不动。这相当于以 Claude Code 身份调用，可能违反星驰的使用规则。
-插件保留调用方的 UA，不对 Claude 使用 UA 预设或重试，也不发通用 Responses 工具探测。
+### Claude 模型的完整 Claude Code 指纹
+
+Claude 模型走 Anthropic Messages（`@ai-sdk/anthropic` → `<站点>/v1/messages`）。自 `0.21.0` 起，11 个内置站点供应商（含星驰合并卡片 `xingchi`）发往同源 `/v1/messages`（含 `/v1/messages/count_tokens`）的 `claude-*` 请求**默认开启 `claudeFingerprint: "full"`**，参考 `magpie-cli-identity` 实现完整 Claude Code 线级指纹；NewAPI / Sub2API 聚合网关不在覆盖范围。
+
+| 维度 | full 模式行为 |
+| --- | --- |
+| UA 与客户端头 | `user-agent: claude-cli/<版本> (external, cli)`、`x-app: cli`、`anthropic-version: 2023-06-01`、`anthropic-dangerous-direct-browser-access: true`；不受 `userAgent` 预设覆盖，403 不切换客户端身份重试 |
+| `anthropic-beta` | 按模型与请求体动态计算并合并调用方 beta（含 `claude-code-20250219` 等）；普通 API key 默认不带 `oauth-2025-04-20`（可设 `claudeOAuthBetas: true`）；quota 探针 / 标题辅助请求自动裁剪 |
+| Stainless 与会话头 | `x-stainless-lang: js`、`runtime: node`、`package-version: 0.128.0`、`runtime-version: v26.12.1`、`os: MacOS`、`arch: arm64` 等（可用 `claudePackageVersion` / `claudeRuntimeVersion` / `claudeStainlessOs` / `claudeArch` 覆盖）；`x-claude-code-session-id` 与 `metadata.user_id.session_id` 一致；`firstPartyHeaders` 默认关闭，删 `x-client-request-id`（可设 `claudeFirstPartyHeaders: true`） |
+| `system` 与 billing | 最前两块为带 `cch`（xxHash64）签名的 `x-anthropic-billing-header` 与 `You are Claude Code, Anthropic's official CLI for Claude.` 身份块，调用方原有 `system` 块完整保留；重复塑形幂等，不叠块 |
+| `messages` 与元数据 | 首条 user 消息插入按会话固定日期的 `currentDate` reminder；thinking 开启时缺省补 `context_management`；`metadata.user_id` 写为 `{"device_id","account_uuid","session_id"}` JSON 字符串；`max_tokens` 缺省补 `32000`（已有值保留），空 `tools` 时删 `tool_choice` |
+| 非流式与缓存断点 | 显式 `stream: false` 保持非流式与 `accept: application/json`；未显式 `false` 时按 Claude Code 习惯带 `stream: true`；调用方已有 `cache_control` 断点时不再给身份块加标记，避免超 4 个断点或 `1h`/`5m` 顺序限制 |
+| 鉴权头与内部重试 | 先完成分组 key 路由，再仅回填单一生效鉴权头（有 `x-api-key` 用 `x-api-key` 否则 `Authorization: Bearer`，不会同时带两个）；桥接头 `x-magpie-gw-session` 出站前剥离 |
+
+版本与排除规则：
+
+- 基准版本 `2.1.354`，`claudeAutoVersion: true`（默认）在后台拉取 npm `@anthropic-ai/claude-code` 最新版并校验 8 个平台包（含 musl 两个）版本精确一致后替换，缓存文件为 `claude-code-version.json`，失败保留旧版。手动在 options 中加 `"claudeVersion": "2.1.354"` 可锁定版本并关闭刷新。
+- 范围排除：非 `claude-` 模型、非 `/messages` 路径（如 `/responses`、`/chat/completions`）、跨域请求以及 `claudeFingerprint: "off"` 均保持原有行为。`"off"` 时恢复旧策略：星驰等站点的 Claude 请求若 `system` / `instructions` 缺 `You are Claude Code, Anthropic's official CLI for Claude.` 则补上，保留调用方 UA。这相当于以 Claude Code 身份调用，可能违反上游的使用规则。
+- Claude 链路同样不发通用 Responses 工具探测，Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。插件只控制应用层请求头与请求体，TLS / HTTP2 指纹由宿主网络栈决定。
 Claude Opus 4.8、5、5.5 声明 `low / medium / high / xhigh / max` 思考档位，
 Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
 
@@ -770,6 +784,8 @@ Magpie 三项的响应头及对应的用量记录均确认服务商为 `xingchi`
 | `codexFingerprint` | `"full"` | 11 个内置站点（含星驰合并卡片）同源 GPT/Codex `/responses` 请求发送完整 Codex CLI 请求头与请求体指纹；设为 `"off"` 恢复旧 UA 策略。不影响 NewAPI/Sub2API 聚合网关、Claude 与非 GPT 模型。 |
 | `codexAutoVersion` | `true` | 后台按基准 `0.180.0` 自动获取 npm `@openai/codex` 最新版本并校验 6 平台包一致性后更新 UA/`version` 头；手动设置 `codexVersion` 可固定版本。 |
 | `codexDropSampling` | `true` | full 指纹下删除 `temperature` / `top_p`；设为 `false` 时保留这两项。 |
+| `claudeFingerprint` | `"full"` | 11 个内置站点（含星驰合并卡片）同源 Claude `/v1/messages`（含 `count_tokens`）请求发送完整 Claude Code 请求头与请求体指纹（含 CCH 签名）；设为 `"off"` 恢复旧的补身份句与保留调用方 UA 策略。不影响 NewAPI/Sub2API 聚合网关。 |
+| `claudeAutoVersion` | `true` | 后台按基准 `2.1.354` 自动获取 npm `@anthropic-ai/claude-code` 最新版本并校验 8 平台包一致性后更新 UA 与 billing `cc_version`；手动设置 `claudeVersion` 可固定版本。 |
 
 如果选项显示为 JSON 编辑框，修改对应的 `true` / `false` 后点击 **保存**，其余字段保持原样。
 只用原文封装时，将 `codexAutoHandoff` 设为 `false`，自动创建和跳转都会停止；

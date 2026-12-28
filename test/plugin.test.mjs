@@ -1801,7 +1801,7 @@ test.each(["URL", "Request"])("Claude Code Messages 保留真实 UA、消息和�
       seen.push({ headers: request.headers, body: await request.json(), redirect: request.redirect })
       return Response.json({ type: "message" })
     }
-    const plugin = await XingchiPlugin({}, { userAgent: "omp" })
+    const plugin = await XingchiPlugin({}, { userAgent: "omp", claudeFingerprint: "off" })
     const loader = await plugin.auth.loader(async () => ({
       type: "api",
       key: "fixture-main",
@@ -1877,7 +1877,7 @@ test.each(["URL", "Request"])("Claude 请求补上 Claude Code 身份后再发�
       seen.push(await new Request(input, init).json())
       return Response.json({})
     }
-    const plugin = await XingchiPlugin({}, {})
+    const plugin = await XingchiPlugin({}, { claudeFingerprint: "off" })
     const loader = await plugin.auth.loader(async () => ({ type: "api", key: "fixture-main" }))
     const send = (url, body) => {
       const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }

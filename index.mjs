@@ -54,6 +54,10 @@ import {
 } from "./codex-fingerprint.mjs"
 import { sharedCodexVersionManager } from "./codex-version.mjs"
 import {
+  shapeMessagesBody as shapeClaudeMessagesBody, applyClaudeCodeHeaders, claudeSessionSeedFromBody,
+} from "./claude-fingerprint.mjs"
+import { sharedClaudeVersionManager, isValidClaudeVersion } from "./claude-version.mjs"
+import {
   NewapiPlugin,
   Sub2apiPlugin,
   NewapiSite1,
@@ -924,6 +928,22 @@ function isCodexResponsesEndpoint(input, init, baseUrl) {
   }
 }
 
+// 同源 POST 的 Anthropic Messages 端点：/messages 或 /messages/count_tokens。
+function claudeEndpointKind(input, init, baseUrl) {
+  try {
+    const url = new URL(input?.url ?? String(input), String(baseUrl))
+    const base = new URL(String(baseUrl))
+    if (url.origin !== base.origin) return ""
+    if (String(init?.method ?? input?.method ?? "POST").toUpperCase() !== "POST") return ""
+    const path = url.pathname.replace(/\/+$/, "")
+    if (path.endsWith("/messages/count_tokens")) return "count_tokens"
+    if (path.endsWith("/messages")) return "messages"
+    return ""
+  } catch {
+    return ""
+  }
+}
+
 function hasCurrentCodexUserAgent(userAgent) {
   const versionPattern = /^codex_cli_rs\/(\d+)\.(\d+)\.(\d+)/i
   const current = String(userAgent ?? "").match(versionPattern)
@@ -1730,7 +1750,7 @@ export const _internal = {
   DEFAULT_UA,
   CODEX_UA,
   hasCurrentCodexUserAgent,
-  batchSessionUuid, defaultSessionAliasPool,
+  batchSessionUuid, defaultSessionAliasPool, claudeEndpointKind, withClaudeCodeIdentity,
 }
 
 // 只缓冲 Responses 的 SSE。Chat Completions 用 [DONE] 结束，现有扫描器
@@ -2007,6 +2027,29 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
       installationId: uuidFromSeed(`codex-install|${identitySeed}`),
     }
   }
+  // Claude Code 线级指纹：仅作用于本站同源 /v1/messages（含 /count_tokens）的
+  // Claude 模型请求，默认开启；聚合网关 gateways.mjs 不经此处。
+  const claudeFullEnabled = options?.claudeFingerprint !== "off" && options?.claudeFingerprint !== false
+  const claudeFixedVersion = typeof options?.claudeVersion === "string" && isValidClaudeVersion(options.claudeVersion)
+    ? options.claudeVersion.trim() : ""
+  const claudeVersionManager = sharedClaudeVersionManager({
+    cacheFile: magpieDir ? joinPath(magpieDir, "claude-code-version.json") : "",
+    fixed: claudeFixedVersion,
+    autoRefresh: claudeFullEnabled && options?.claudeAutoVersion !== false,
+  })
+  const claudeTrim = value => (typeof value === "string" && value.trim() ? value.trim() : undefined)
+  const claudeProfileOptions = () => ({
+    version: claudeVersionManager.cliVersion,
+    packageVersion: claudeTrim(options?.claudePackageVersion),
+    runtimeVersion: claudeTrim(options?.claudeRuntimeVersion),
+    os: claudeTrim(options?.claudeStainlessOs),
+    arch: claudeTrim(options?.claudeArch),
+    entrypoint: claudeTrim(options?.claudeEntrypoint) || "cli",
+    timeout: claudeTrim(options?.claudeTimeout) || "600",
+    cchSigning: options?.claudeCchSigning !== false,
+    oauthToken: options?.claudeOAuthBetas === true,
+    firstPartyHeaders: options?.claudeFirstPartyHeaders === true,
+  })
   async function applyToolSupport(models, ua) {
     const store = await probeCacheStore(magpieDir)
     await mapWithLimit(models, 4, async ({ entry, key, group }) => {
@@ -2761,6 +2804,8 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
             let hasResponsesInput = false
             let codexProfileActive = false
             let codexApplied = false
+            let claudeProfileActive = false
+            let claudeCountTokens = false
             let encode
             let canPack = false
             let maxRequested = false
@@ -2808,6 +2853,37 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
               applyCodexHeaders(headers, shaped.meta, codexHeaderOptions())
               codexApplied = true
             }
+            const applyClaudeShaping = async () => {
+              if (!claudeProfileActive) return
+              const parsedBody = JSON.parse(serialized)
+              const parsedStream = parsedBody?.stream !== false
+              const sessionSeed = inboundSessionSeed || claudeSessionSeedFromBody(parsedBody)
+              const shaped = await shapeClaudeMessagesBody(parsedBody, {
+                ...claudeProfileOptions(),
+                countTokens: claudeCountTokens,
+                stream: parsedStream,
+                incomingBeta: headers.get("anthropic-beta") || "",
+                headers,
+                identitySeed: codexIdentitySeed,
+                sessionKey: sessionSeed,
+              })
+              if (shaped.meta?.skipped) return
+              // 保留鉴权与分组路由已经选好的单一凭据头，绝不同时发 x-api-key 和 Bearer。
+              const apiKeyHeader = headers.get("x-api-key")
+              const authHeader = headers.get("authorization")
+              serialized = shaped.bodyString
+              applyClaudeCodeHeaders(headers, {
+                ...shaped.meta,
+                stream: claudeCountTokens ? false : parsedStream,
+              }, claudeProfileOptions())
+              if (credentialAllowed) {
+                if (apiKeyHeader != null) headers.set("x-api-key", apiKeyHeader)
+                else if (authHeader) headers.set("authorization", authHeader)
+              } else {
+                headers.delete("x-api-key")
+                headers.delete("authorization")
+              }
+            }
             const serializeRequest = async (extras = {}, index = batchIndex, aliasInfo = undefined) => {
               const useContinuity = sessionContinuityActive && !batchEnabled
               serialized = normalizeResponsesBody(originalText, {
@@ -2828,6 +2904,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
               }
               applyBatchHeaders(index)
               applyCodexShaping()
+              await applyClaudeShaping()
               body = encode(serialized)
             }
             const packingOptions = async () => {
@@ -2871,7 +2948,9 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                     if (headers.has("x-api-key")) headers.set("x-api-key", groupKey)
                     if (headers.has("authorization")) headers.set("authorization", `Bearer ${groupKey}`)
                   }
-                  if (parsed && typeof parsed === "object" && isClaudeModel(parsed.model)) {
+                  const skipLegacyIdentity = claudeFullEnabled && !multipart &&
+                    Array.isArray(parsed?.messages) && claudeEndpointKind(input, init, baseUrl) !== ""
+                  if (parsed && typeof parsed === "object" && isClaudeModel(parsed.model) && !skipLegacyIdentity) {
                     const identified = withClaudeCodeIdentity(parsed)
                     if (identified !== parsed) normalized = JSON.stringify(identified)
                   }
@@ -2977,6 +3056,14 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
               }
               codexProfileActive = codexFullEnabled && credentialAllowed && !claudeRequest && !multipart &&
                 hasResponsesInput && requiresCodexClient(requestModel) && isCodexResponsesEndpoint(input, init, baseUrl)
+              const claudeKind = claudeFullEnabled && credentialAllowed && claudeRequest && !multipart
+                ? claudeEndpointKind(input, init, baseUrl) : ""
+              let hasClaudeMessages = false
+              if (claudeKind) {
+                try { hasClaudeMessages = Array.isArray(JSON.parse(originalText)?.messages) } catch {}
+              }
+              claudeProfileActive = Boolean(claudeKind) && hasClaudeMessages
+              claudeCountTokens = claudeKind === "count_tokens"
               await serializeRequest()
               replayable = true
 
