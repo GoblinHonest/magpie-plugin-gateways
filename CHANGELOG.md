@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.21.4
+
+### Changed
+
+- **星驰与 AGI 压缩触发同样提前到第 85 条模型输出条目**：为 `xingchi`（上游预设上限 100）和 `agi`（上游预设上限 105）补上 `packTriggerModelTurns: 85`，与 `0.21.2` 的 OmniAI、KEY RUO 对齐——累计模型输出条目 `>= 85` 即首次打包（默认量子 15 下归档 15 条、保留 70 条原生模型条目）。上游预设上限（100 / 105）与 `routeAwayLongSessions` 转走门槛保持不变，学到更紧预算时仍按 `min(85, 学习预算)` 触发。仅作用于带 `input` 的 Responses 请求，其他站点不变。
+
 ## 0.21.3
 
 ### Added

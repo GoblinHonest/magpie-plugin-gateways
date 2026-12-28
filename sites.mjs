@@ -9,8 +9,10 @@ export const SITES = Object.freeze({
     // 额度刷新时顺带补签，不依赖 magpie 的 pluginCheckins 默认值。
     autoCheckin: true,
     // 上游按会话限制模型回复轮数（实测 gpt-6.1-sol 分组为 100 轮）。
-    // 打包时预留 5 轮余量，提前压缩历史。
+    // 100 保留为上游预算与转走判定上限，提前压缩触发见 packTriggerModelTurns。
     turnLimit: Object.freeze({ unit: "model", max: 100 }),
+    // 第 85 条模型输出条目即触发压缩（step=15 时首次归档 15 条、保留 70 条原生）。
+    packTriggerModelTurns: 85,
     // max 推理的长回复偶尔在正文之后被上游中断；只对这一档整段缓冲，
     // 让失败保持零输出，路由组才能安全换成员。普通档位继续边读边转发。
     bufferStreams: "max",
@@ -132,8 +134,10 @@ export const SITES = Object.freeze({
     baseUrl: "https://api.duduplus.cv/v1",
     panelSite: "https://api.duduplus.cv",
     // 没有签到活动；上游按会话限制模型回复轮数（实测提示 105 轮）。
-    // 与 KEY RUO 同口径：把已知上限交给打包器提前压缩，并学习更紧的反馈。
+    // 与 KEY RUO 同口径：把已知上限交给打包器作预算，并学习更紧的反馈。
     turnLimit: Object.freeze({ unit: "model", max: 105 }),
+    // 第 85 条模型输出条目即触发压缩（step=15 时首次归档 15 条、保留 70 条原生）。
+    packTriggerModelTurns: 85,
     panelUsageAuthoritative: true,
   }),
   keyruo: Object.freeze({

@@ -498,8 +498,9 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
 插件根据上游反馈动态学习会话上限，不固定为 20 或 100 轮；对已经实测过的站点还会用已知上限提前压缩：
 
 - 星驰带一个模型轮数预设 100：2026-12-10 实测该分组 `gpt-6.1-sol` 在 105 轮历史时返回
-  “当前会话模型已回复 100 轮，达到上限”。插件把 100 作为上限，归档按 `repackQuantum`
-  对齐留出余量（默认 15 条粒度时原生约 95 个模型动作），在会话变长前压缩历史。
+  “当前会话模型已回复 100 轮，达到上限”。插件把 100 作为上游预算与转走判定上限；自 `0.21.4` 起
+  压缩触发阈值单独提前到 `packTriggerModelTurns: 85`：第 85 条模型输出条目即首次压缩（默认量子 15 下
+  归档 15 条、保留 70 条原生条目，后续原生条目在 70～84 间阶梯增长再回折），学到更紧上限时按学习预算触发。
 - OmniAI 带一个模型轮数预设 100：2026-12-15 实测上游按同样措辞返回
   “当前会话模型已回复 100 轮，达到上限”（与星驰同口径）。自 `0.21.2` 起压缩触发阈值单独提前到
   `packTriggerModelTurns: 85`：第 85 条模型输出条目即首次压缩（默认量子 15 下归档 15 条、保留 70 条原生条目），
@@ -507,6 +508,8 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
 - KEY RUO 带一个模型轮数预设 105：上游报错为“当前会话模型已回复 105 轮，达到上限”。
   该站也可能把这类错误报成 `invalid_request_error`，插件会按消息里的中英文轮数措辞识别并学习。
   自 `0.21.2` 起与 OmniAI 一样按 `packTriggerModelTurns: 85` 在第 85 条模型输出条目触发压缩（保留 70 条原生）。
+- AGI 带一个模型轮数预设 105：上游报错为“当前会话模型已回复 105 轮，达到上限”，按同口径识别并学习。
+  自 `0.21.4` 起同样按 `packTriggerModelTurns: 85` 在第 85 条模型输出条目触发压缩（保留 70 条原生条目）。
 - **OpenMinds 按 token 预算折叠（`0.21.3` 起默认开启）**：参考 `xingchi-turn-guard` 的安全余量口径，OpenMinds 上游
   上下文上限约 32 万 token，默认在估算上下文达到 **`openmindsTokenBudget: 260000`**（26 万，可调范围 10万–30万）时触发
   检查点折叠，一次压到预算的 72% 低水位（约 18.7 万）并限制原生可见尾部模型轮 ≤ 40，高低水位之间不再频繁重写以命中前缀缓存。
@@ -778,7 +781,7 @@ Magpie 三项的响应头及对应的用量记录均确认服务商为 `xingchi`
 | `pirtenMaxInputTokens` | `170000` | 仅 Pirten `sessionContinuity` 生效：发送前输入 token 预算高水位（撞 250K 后自动学习收紧）。 |
 | `compactModel` | `qingxiang/gpt-6.1-sol` | Pirten 压缩请求改道目标（`provider/model` 格式，经 Magpie 备用供应商执行）；设为 `"passthrough"` 允许发往 Pirten；非法值在本地 409 拒绝。 |
 | `codexHandoffDirectPirten` | `false` | 允许 Codex 自动续接钩子处理不经 Magpie、直接以 `OpenAI` provider 连 `api.pirten.com`（或 `free.pirten.com`）的会话（需配合钩子参数 `--direct-pirten`）。 |
-| `presetTurnLimits` | `true` | 使用站点已知的模型轮数上限提前压缩（星驰 100、AGI 105 按上限预算提前；OmniAI 与 KEY RUO 在 `0.21.2` 起按 `packTriggerModelTurns: 85` 提前到第 85 条模型输出条目触发，预算仍受上限与学习值约束；归档均按 `repackQuantum` 对齐留余量）。设为 `false` 后只按上游报错动态学习。 |
+| `presetTurnLimits` | `true` | 使用站点已知的模型轮数上限提前压缩（星驰、AGI、OmniAI、KEY RUO 均按 `packTriggerModelTurns: 85` 提前到第 85 条模型输出条目触发，其中 OmniAI/KEY RUO 自 `0.21.2`、星驰/AGI 自 `0.21.4` 起生效；预算与转走门槛仍受各站上限 100/105 及学习值约束；归档均按 `repackQuantum` 对齐留余量）。设为 `false` 后只按上游报错动态学习。 |
 | `batchSwitching` | `false` | 执行批次切换（可选）：每约 20 次工具调用改写为任务摘要 + 最近 10 对原生工具并轮换会话标识。所有站点默认关闭，显式设为 `true` 开启。 |
 | `openmindsTokenFold` | `true` | OpenMinds 专属 Responses 按 token 预算无损折叠开关；设为 `false` 关闭。 |
 | `openmindsTokenBudget` | `260000` | OpenMinds 触发折叠的估算 token 预算（超预算后折叠至 72% 低水位）（范围 100000–300000；设 `0` 关闭折叠），触发时计入 `instructions`/`tools` 开销。 |
