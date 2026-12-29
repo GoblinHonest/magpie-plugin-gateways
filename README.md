@@ -439,7 +439,7 @@ magpie plugin options magpie-plugin-gateways-plus '{"userAgent":"codex_cli_rs/0.
 | 会话与路由头 | 补齐 `session-id`、`thread-id`、`x-client-request-id`（每个逻辑请求一个新 UUID，同一逻辑请求内的连接重试与限轮重试保持不变）、`x-codex-window-id`、`x-codex-routing-hint`，并同步写入 `client_metadata` 的 `x-codex-installation-id` / `x-codex-window-id`；`session_id`（下划线）和 `x-session-id` 仅在入站已存在时同步为同一会话 ID。`chatgpt-account-id` 默认不发（仅配置 `codexAccountId` 时发） |
 | `accept` | 流式 `text/event-stream`；显式非流式（`stream: false`）保持非流式与 `accept: application/json`（方案 A） |
 | 删除的 body 字段 | `temperature`、`top_p`（可用 `codexDropSampling: false` 保留）、`max_output_tokens`、`max_completion_tokens`、`previous_response_id`、`user`、`safety_identifier` |
-| 补齐/对齐的 body 字段 | `prompt_cache_key` 与 `session-id` 同源一致；`prompt_cache_options` 有则透传、无则补 `{ "ttl": "30m" }`；无 `instructions` 时补 `""`（不注入 Codex 官方系统提示词文本）；保留原有 `store: false` 与 system/developer 提升逻辑 |
+| 补齐/对齐的 body 字段 | `prompt_cache_key` 与 `session-id` 同源一致；`prompt_cache_options` 一律删除（Pirten / KEY RUO 网关对该字段任何取值都回 400「上游未能完成请求」，见 0.21.7）；无 `instructions` 时补 `""`（不注入 Codex 官方系统提示词文本）；保留原有 `store: false` 与 system/developer 提升逻辑 |
 
 版本号策略与边界：
 
@@ -487,7 +487,7 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
 
 `chat/completions` 形态的请求体（含 `messages`）原样放行。
 
-上表中的协议改写之上，同源 `gpt-*` / `codex-*` `/responses` 请求在默认的 `codexFingerprint: "full"` 下还会额外执行 Codex CLI 请求体塑形（删 `temperature`/`top_p`/`max_output_tokens`/`max_completion_tokens` 等、补 `prompt_cache_options.ttl` 与对齐 `prompt_cache_key`），详见上一节。
+上表中的协议改写之上，同源 `gpt-*` / `codex-*` `/responses` 请求在默认的 `codexFingerprint: "full"` 下还会额外执行 Codex CLI 请求体塑形（删 `temperature`/`top_p`/`max_output_tokens`/`max_completion_tokens`/`prompt_cache_options` 等、对齐 `prompt_cache_key`），详见上一节。
 
 #### 会话轮次限制
 

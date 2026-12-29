@@ -43,7 +43,7 @@ function parseSentBody(init) {
   return JSON.parse(typeof init.body === "string" ? init.body : new TextDecoder().decode(init.body))
 }
 
-test("Codex body 指纹：删采样与输出上限字段、prompt_cache_options 透传或补 30m", () => {
+test("Codex body 指纹：删采样与输出上限字段、请求带的 prompt_cache_options 一律删除", () => {
   const first = shapeCodexBody({
     model: "gpt-6.1-sol",
     input: "hello",
@@ -60,7 +60,7 @@ test("Codex body 指纹：删采样与输出上限字段、prompt_cache_options 
     client_metadata: { "x-codex-turn-metadata": "{\"turn\":2}" },
   }, { sessionSeed: "seed-1", requestId: "req-fixed", identitySeed: "install-seed" })
 
-  expect(first.body.prompt_cache_options).toEqual({ ttl: "30m" })
+  expect(first.body.prompt_cache_options).toBeUndefined()
   expect(first.body.temperature).toBeUndefined()
   expect(first.body.top_p).toBeUndefined()
   expect(first.body.max_output_tokens).toBeUndefined()
@@ -92,7 +92,7 @@ test("Codex body 指纹：删采样与输出上限字段、prompt_cache_options 
     model: "gpt-6.1-sol", input: [], stream: false, prompt_cache_options: { ttl: "12h" },
     tool_choice: "none", service_tier: "flex",
   }, { sessionSeed: "seed-2" })
-  expect(keepOptions.body.prompt_cache_options).toEqual({ ttl: "12h" })
+  expect(keepOptions.body.prompt_cache_options).toBeUndefined()
   expect(keepOptions.body.stream).toBe(false)
   expect(keepOptions.body.tool_choice).toBe("none")
   expect(keepOptions.body.service_tier).toBeUndefined()
@@ -180,10 +180,38 @@ test("11 个内置站点供应商的 GPT/Codex /responses 请求默认打完整 
     expect(headers.get("x-client-request-id")).toMatch(UUID)
     expect(headers.get("x-codex-window-id")).toBe(`${body.prompt_cache_key}:0`)
     expect(headers.get(CODEX_SESSION_BRIDGE_HEADER)).toBeNull()
-    expect(body.prompt_cache_options).toEqual({ ttl: "30m" })
+    expect(body.prompt_cache_options).toBeUndefined()
     expect(body.max_output_tokens).toBeUndefined()
     expect(body.temperature).toBeUndefined()
     expect(body.store).toBe(false)
+  }
+})
+
+test("Pirten / KEY RUO 出站请求即使客户端带了 prompt_cache_options 也删掉（上游对该字段一律 400）", async () => {
+  for (const [factory, site, providerId] of [
+    [PirtenPlugin, SITES.pirten, "pirten"],
+    [KeyRuoPlugin, SITES.keyruo, "keyruo"],
+  ]) {
+    const sent = []
+    await withMockFetch(async (url, init) => {
+      sent.push({ url: String(url), body: parseSentBody(init) })
+      return Response.json({ status: "completed", output: [] })
+    }, async () => {
+      const plugin = await factory({ client: {} }, { codexVersion: "0.180.0" })
+      const loader = await plugin.auth.loader(async () => ({ type: "api", key: `sk-${providerId}` }))
+      const res = await loader.fetch(`${site.baseUrl}/responses`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "gpt-6.1-sol", input: "ping", stream: true,
+          prompt_cache_options: { ttl: "30m" }, prompt_cache_key: "client-key",
+        }),
+      })
+      expect(res.status).toBe(200)
+    })
+    expect(sent).toHaveLength(1)
+    expect(sent[0].body.prompt_cache_options).toBeUndefined()
+    expect(sent[0].body.prompt_cache_key).toMatch(UUID)
   }
 })
 

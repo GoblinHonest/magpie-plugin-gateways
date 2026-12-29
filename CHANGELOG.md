@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.21.7
+
+### Fixed
+
+- **出站请求不再带 `prompt_cache_options`（修 Pirten / KEY RUO 全部请求 400）**：Codex 指纹塑形自 0.20.0 起会给缺省该字段的请求补 `{ "ttl": "30m" }`，而两家网关（Pirten `api.pirten.com`、KEY RUO `api.keyruo.com`）现在对该字段**任何取值**都回 400（Pirten：`上游未能完成请求`；KEY RUO：`Upstream request failed`），流式/非流式一致；去掉该字段后同样的请求立即 200。该字段只是缓存提示，现在一律删除（客户端自带也删），上游按默认 TTL 处理；`prompt_cache_key`、`session-id`/`thread-id`、`client_metadata`、`originator`/`version` 等其余指纹字段保持不变。
+  - 复现证据（服务器实测，同一 key、同一 body）：带 `prompt_cache_options` → 400；去掉 → 200；只改 `ttl` 值（`30m` / `1h` / `{}`）都 400。
+
 ## 0.21.6
 
 ### Added

@@ -78,7 +78,10 @@ export function sessionSeedFromBody(input) {
 // Codex-shaped Responses body.
 // - Deletes temperature / top_p and max_output_tokens / max_completion_tokens
 //   (real Codex CLI's ResponsesApiRequest has none of these fields).
-// - Keeps prompt_cache_options when present; fills { ttl: "30m" } when absent.
+// - Drops prompt_cache_options outright: the gateway behind Pirten and KEY RUO
+//   answers 400 "上游未能完成请求" / "Upstream request failed" for any value
+//   ({ttl:"30m"}, {ttl:"1h"} and {} all fail, stream or not), and the field is
+//   only a cache hint, so upstream defaults are used instead.
 // - Plan A streaming: explicit stream:false stays non-streaming; otherwise true.
 export function shapeCodexBody(input, opts = {}) {
   const body = typeof input === "string" ? JSON.parse(input) : structuredClone(input)
@@ -123,9 +126,7 @@ export function shapeCodexBody(input, opts = {}) {
   if (body.tool_choice === undefined || body.tool_choice === null) body.tool_choice = "auto"
   body.prompt_cache_key = sessionId
 
-  if (body.prompt_cache_options === undefined || body.prompt_cache_options === null) {
-    body.prompt_cache_options = { ttl: "30m" }
-  }
+  delete body.prompt_cache_options
 
   const installationId = opts.installationId || uuidFromSeed(`codex-install|${opts.identitySeed || sessionSeed}`)
   const clientMetadata = body.client_metadata && typeof body.client_metadata === "object" && !Array.isArray(body.client_metadata)
