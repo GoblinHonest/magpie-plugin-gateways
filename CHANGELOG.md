@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.21.5
+
+### Changed
+
+- **Pirten 支持多代理子会话（对齐上游允许子代理的现行口径）**：
+  - 移除 `dropUltra` 对 `multi_agent*`、`spawn_agent`、`spawn_subagent` 等子代理工具的剔除，模型列表保持不列 `ultra` 档位（保留 `max`/`persistent`），请求显式带 `reasoning.effort: "ultra"` 仍按现有规则归一为 `max` 发送。
+  - **主/子会话独立分池**：依据 `client_metadata`、内嵌/HTTP `x-codex-turn-metadata` 的 `parent_session_id` / `parent_thread_id` / `forked_from_thread_id`（及 `x-magpie-subagent`）识别子代理会话；子代理在池 key 中追加自身 `thread_id`/`agent_thread_id` 维度，即使与父会话共享 `session-id` 头也各自分配、轮换独立会话别名，互不挤占（撞限强制轮换只作用于该子会话自身）。
+  - **元数据与别名一致改写**：开启 `syncMetadata` 后，`applySessionAlias` 将 `client_metadata`（含 `conversation_id`/`agent_thread_id`/内嵌 `x-codex-turn-metadata`）、HTTP `x-codex-turn-metadata` 头、`session-id`/`thread-id`/`session_id`/`x-session-id` 头与 `prompt_cache_key` 统一到当前会话别名；Codex full 指纹的 `thread-id` 头同步等于会话别名。`parent_session_id`/`parent_thread_id`/`forked_from_thread_id` 优先改写为池内 `peek` 到的父会话当前活跃别名（只读查询不增计数），不在缓存时回退为稳定派生 UUID（不泄露原始父 ID）。`x-client-request-id` 仍保持逐逻辑请求唯一、重试不变；`instructions` 完全不改写、不注入任何提醒文案。
+
 ## 0.21.4
 
 ### Changed

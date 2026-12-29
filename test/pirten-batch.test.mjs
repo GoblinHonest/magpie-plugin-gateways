@@ -87,7 +87,7 @@ test("Pirten 是独立供应商，无签到，默认保留原会话并配置 100
   expect(site.autoCheckin).not.toBe(true)
   expect(site.turnLimit).toEqual({ unit: "model", max: 100 })
   expect(site.preserveHistory).toBe(true)
-  expect(site.dropUltra).toBe(true)
+  expect(site.dropUltra).toBe(false)
   expect(site.contextLimit).toEqual({ context: 200000, input: 200000, output: 128000 })
   expect(site.handoff).toEqual({ turnThreshold: 78, contextTokens: 180000 })
 
@@ -294,7 +294,7 @@ test("通过率过低 403 暂停在 2 分钟冷却内本地复用响应，不再
   })
 })
 
-test("Pirten 不列 ultra 且把 ultra 降为 max、去掉子代理工具；保留 max 与 persistent", async () => {
+test("Pirten 不列 ultra 且把 ultra 降为 max、放行子代理工具；保留 max 与 persistent", async () => {
   await withDirectory(async directory => {
     const bodies = []
     const original = globalThis.fetch
@@ -333,7 +333,7 @@ test("Pirten 不列 ultra 且把 ultra 降为 max、去掉子代理工具；保�
     expect(bodies[1].reasoning.effort).toBe("max")
     expect(bodies[2].reasoning.effort).toBe("persistent")
     for (const b of bodies.slice(0, 3)) {
-      expect(b.tools.map(t => t.name)).toEqual(["read_file"])
+      expect(b.tools.map(t => t.name)).toEqual(["read_file", "multi_agent_spawn", "spawn_subagent"])
     }
     expect(bodies[3].reasoning.effort).toBe("max")
   })

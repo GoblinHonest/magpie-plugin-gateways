@@ -62,7 +62,7 @@ magpie plugin add ./magpie-plugin-gateways
 命令提示和过期错误都会使用实际供应商 id 与名称。账号、额度、签到、分组模型列表和请求转发都只属于该供应商。同一邮箱在不同站点是两个独立账号，互不覆盖。
 Apifuli、Apikey Casa、轻享AI、OpenMinds 与 JarvisAI 只适配签到/余额和常规供应商能力，
 **不使用对话轮次学习与历史封装**；AGI 与 KEY RUO 使用自适应的轮次学习与历史封装；
-Pirten 默认保留原始会话（preserve）、支持 `ultra`/`persistent` 推理档位，并可在 78 轮或 180K tokens 时通过 Codex 钩子交接。
+Pirten 默认保留原始会话（preserve）、放行子代理工具（`ultra` 请求降为 `max`，列表保留 `max`/`persistent` 档位），并可在 78 轮或 180K tokens 时通过 Codex 钩子交接。
 
 浏览器登录会打开对应站点的 `/login`，每次使用独立的临时 profile。网页令牌格式
 与下文相同，需从对应站点获取；只有 API key 时选择该供应商的「API key」方式。
@@ -544,10 +544,13 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
        `上限/额度/limit/quota`），让 Magpie 切换账号/成员而不是把 key 判为额度用尽休息 15 分钟。同时模型 `limit`
        声明调整为 `{ context: 200000, input: 200000, output: 128000 }`，让客户端更早触发自身自动压缩（由下方
        `compactModel` 中间件改道执行压缩摘要）。
-  - **不启用 `ultra` 档位**：Codex 的 `ultra` 会发送 `multi_agent_reasoning_effort` 并自行派生子代理，
-    与 Pirten「禁子代理」规则冲突。Pirten 模型只列出 `low/medium/high/xhigh/max/persistent` 档位；
-    即使请求显式带 `reasoning.effort: "ultra"` 也会降为 `max`，并从 `tools` 中剔除常见的多代理/子代理工具定义
-    （`multi_agent*`、`spawn_agent`、`spawn_subagent` 等）。`persistent` 保留。
+  - **支持子代理多代理会话（保留 `max`/`persistent` 档位，`ultra` 降为 `max`）**：
+    Pirten 现行口径允许使用子代理（每个独立子会话单独计分）。本包不再剔除 `multi_agent*`、`spawn_agent`、
+    `spawn_subagent` 等子代理工具；模型列表不列 `ultra`，请求显式带 `reasoning.effort: "ultra"` 仍归一为 `max`。
+    会话连续性默认开启时，主会话与每个子代理按自身 `thread_id`/`agent_thread_id` 独立分配会话别名池（互不挤占），
+    并同步改写 `client_metadata`（含内嵌 `x-codex-turn-metadata`）、HTTP 会话头与 `prompt_cache_key` 为该会话别名；
+    `parent_session_id`/`parent_thread_id`/`forked_from_thread_id` 优先指向池内父会话当前活跃别名（不在缓存时用稳定派生 UUID），
+    使父子会话在元数据与请求头上保持一致关联。`instructions` 不做任何提醒注入。
   - **压缩请求改道到备用模型（`compactModel`，默认 `qingxiang/gpt-6.1-sol`）**：
     Pirten 不支持上下文压缩（压缩请求会返回 400「本站不支持上下文压缩」甚至 503「未知模型」），
     因此本包通过 `package.json` 的 `magpie.middleware` 注册了一个轻量网关中间件

@@ -40,7 +40,7 @@ import { expandPirtenCompactionItems, isPirtenCompactRequest } from "./pirten-co
 import {
   SessionAliasPool, applySessionAlias, enforcePirtenTokenBudget, estimatePirtenTokens, estimateContextBudgetTokens,
   foldPirtenLosslessHistory, isPirtenCallLimitMessage, isPirtenContextLimitMessage,
-  isPirtenTurnLimitMessage, sessionIdentityKey,
+  isPirtenTurnLimitMessage, sessionIdentityKey, stableAliasUuid, subagentSessionInfo,
 } from "./pirten-continuity.mjs"
 import {
   hasResponseOutput, isClientRejection, isNonInteractiveClientRejection, isResponsesPost,
@@ -1990,6 +1990,8 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
     : undefined
   const sessionAliasPool = options?.sessionAliasPool instanceof SessionAliasPool
     ? options.sessionAliasPool : defaultSessionAliasPool
+  // 子会话在其单个别名生命周期内绑定稳定的父别名对（子别名轮换时重新查父会话当前活跃别名）。
+  const subagentParentAliasCache = new Map()
   // 归档边界按 repackQuantum 对齐（默认 15，实际上限为预算的 1/4）。
   const repackQuantum = Number.isSafeInteger(options?.repackQuantum) && options.repackQuantum > 0
     ? Math.min(options.repackQuantum, 60)
@@ -2830,6 +2832,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
             const suspensionCacheKey = `${baseUrl}|${key}`
             let sessionContinuityActive = false
             let sessionKey = ""
+            let sessionAliasMetaOptions = undefined
             let currentAlias = ""
             let lastSentAlias = ""
             let callLimitRetries = 0
@@ -2856,6 +2859,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
               const shaped = shapeCodexBody(parsedBody, {
                 sessionSeed,
                 sessionId: activeAlias || undefined,
+                threadId: activeAlias || undefined,
                 installationId: codexInstallationId,
                 identitySeed: codexIdentitySeed,
                 requestId: codexRequestId,
@@ -2911,7 +2915,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
               })
               const alias = aliasInfo?.alias ?? currentAlias
               if (useContinuity && alias) {
-                serialized = JSON.stringify(applySessionAlias(headers, JSON.parse(serialized), alias))
+                serialized = JSON.stringify(applySessionAlias(headers, JSON.parse(serialized), alias, sessionAliasMetaOptions))
                 lastSentAlias = alias
               }
               applyBatchHeaders(index)
@@ -3063,8 +3067,40 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                   if (parsedForSession && typeof parsedForSession === "object" &&
                       (Array.isArray(parsedForSession.input) || typeof parsedForSession.input === "string") &&
                       isResponsesPost(input, init, baseUrl)) {
-                    sessionKey = `${baseUrl}|${inboundSessionSeed ? `hdr:${inboundSessionSeed}` : sessionIdentityKey(headers, parsedForSession)}`
+                    sessionAliasMetaOptions = { syncMetadata: true }
+                    const subInfo = subagentSessionInfo(headers, parsedForSession)
+                    const baseIdentity = inboundSessionSeed ? `hdr:${inboundSessionSeed}` : sessionIdentityKey(headers, parsedForSession)
+                    // 子代理会话即使与父会话共享 session-id，也按自身 thread_id 独立分池，避免共用/挤占父会话别名。
+                    sessionKey = subInfo.isSubagent
+                      ? `${baseUrl}|${baseIdentity}|sub:${subInfo.ownThreadKey || subInfo.sessionId || baseIdentity}`
+                      : `${baseUrl}|${baseIdentity}`
                     currentAlias = sessionAliasPool.reserve(sessionKey).alias
+                    if (subInfo.isSubagent) {
+                      let parentPair = subagentParentAliasCache.get(currentAlias)
+                      if (!parentPair) {
+                        const peekParent = (...ids) => {
+                          for (const id of ids) {
+                            if (!id) continue
+                            const hit = sessionAliasPool.peek(`${baseUrl}|hdr:${id}`)
+                            if (hit?.alias) return hit.alias
+                          }
+                          return ""
+                        }
+                        const parentSessionSeed = subInfo.parentSessionId || subInfo.parentThreadId || subInfo.forkedFromThreadId
+                        const parentThreadSeed = subInfo.parentThreadId || subInfo.forkedFromThreadId || subInfo.parentSessionId
+                        parentPair = {
+                          parentSessionAlias: peekParent(subInfo.parentSessionId, subInfo.parentThreadId) ||
+                            stableAliasUuid(`${baseUrl}|parent-session|${parentSessionSeed}`),
+                          parentThreadAlias: peekParent(subInfo.parentThreadId, subInfo.forkedFromThreadId, subInfo.parentSessionId) ||
+                            stableAliasUuid(`${baseUrl}|parent-thread|${parentThreadSeed}`),
+                        }
+                        if (subagentParentAliasCache.size >= 1024) {
+                          subagentParentAliasCache.delete(subagentParentAliasCache.keys().next().value)
+                        }
+                        subagentParentAliasCache.set(currentAlias, parentPair)
+                      }
+                      sessionAliasMetaOptions = { syncMetadata: true, ...parentPair }
+                    }
                     sessionContinuityActive = true
                   }
                 } catch {}

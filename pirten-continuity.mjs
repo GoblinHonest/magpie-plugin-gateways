@@ -285,6 +285,18 @@ export class SessionAliasPool {
     }
   }
 
+  // 只读查询当前别名（不递增调用计数、不触发轮换、不刷新 TTL 计时），供子会话关联父会话当前别名。
+  peek(key) {
+    if (!key) return undefined
+    const row = this.map.get(key)
+    if (!row) return undefined
+    if (row.lastSeen < this.now() - ALIAS_TTL_MS) {
+      this.map.delete(key)
+      return undefined
+    }
+    return { alias: row.alias, count: row.count }
+  }
+
   // 预留本次请求使用的会话别名；forceRotate 时若并发请求已轮换到不同别名，则复用新别名不重复轮换。
   reserve(key, { forceRotate = false, previousAlias = null } = {}) {
     this.prune()
@@ -316,12 +328,118 @@ export class SessionAliasPool {
   }
 }
 
-export function applySessionAlias(headers, bodyObj, alias) {
+// 由字符串种子稳定派生 UUID v4 格式标识（纯 JS FNV-1a 组合，无 Node 依赖），
+// 用于在父会话别名不在本地池缓存时兜底改写 parent_* 指针（非空、稳定、不泄露原始 UUID）。
+export function stableAliasUuid(seed) {
+  const hex = [0, 1, 2, 3].map(i => fnv1aHex(`${i}|${String(seed)}`)).join("").split("")
+  hex[12] = "4"
+  hex[16] = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16)
+  const s = hex.join("")
+  return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20, 32)}`
+}
+
+function parseMetadataRecord(value) {
+  if (value && typeof value === "object" && !Array.isArray(value)) return { record: value, asString: false }
+  if (typeof value === "string" && value.trim()) {
+    try {
+      const parsed = JSON.parse(value)
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return { record: parsed, asString: true }
+    } catch { /* 非 JSON 字符串保持原样 */ }
+  }
+  return null
+}
+
+function headerText(headers, name) {
+  const raw = headers?.get ? headers.get(name) : headers?.[name]
+  return typeof raw === "string" ? raw.trim() : ""
+}
+
+function firstText(...values) {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim()
+  }
+  return ""
+}
+
+// 识别 Codex 子代理/派生会话（依据 parent_session_id / parent_thread_id / forked_from_thread_id
+// 或 Magpie 的 x-magpie-subagent 标记）。ownThreadKey 取子代理自身线程标识，用于与主会话分池。
+export function subagentSessionInfo(headers, body) {
+  const meta = body?.client_metadata && typeof body.client_metadata === "object" && !Array.isArray(body.client_metadata)
+    ? body.client_metadata : {}
+  const nestedTurn = parseMetadataRecord(meta["x-codex-turn-metadata"])?.record ?? {}
+  const headerTurn = parseMetadataRecord(headerText(headers, "x-codex-turn-metadata"))?.record ?? {}
+  const pick = (...vals) => firstText(...vals)
+
+  const threadId = pick(meta.thread_id, nestedTurn.thread_id, headerTurn.thread_id, headerText(headers, "thread-id"))
+  const sessionId = pick(meta.session_id, nestedTurn.session_id, headerTurn.session_id,
+    headerText(headers, "session-id"), headerText(headers, "session_id"), headerText(headers, "x-session-id"))
+  const agentThreadId = pick(meta.agent_thread_id, nestedTurn.agent_thread_id, headerTurn.agent_thread_id)
+  const parentSessionId = pick(meta.parent_session_id, nestedTurn.parent_session_id, headerTurn.parent_session_id)
+  const parentThreadId = pick(meta.parent_thread_id, nestedTurn.parent_thread_id, headerTurn.parent_thread_id)
+  const forkedFromThreadId = pick(meta.forked_from_thread_id, nestedTurn.forked_from_thread_id, headerTurn.forked_from_thread_id)
+  const magpieSubRaw = headerText(headers, "x-magpie-subagent")
+  const magpieSubagent = Boolean(magpieSubRaw) && !/^(?:false|0|no)$/i.test(magpieSubRaw)
+
+  const isSubagent = Boolean(parentSessionId || parentThreadId || forkedFromThreadId || magpieSubagent)
+  const ownThreadKey = agentThreadId || threadId || ""
+  return { isSubagent, threadId, sessionId, agentThreadId, parentSessionId, parentThreadId, forkedFromThreadId, ownThreadKey }
+}
+
+function rewriteWindowIdWithAlias(raw, alias) {
+  if (typeof raw !== "string") return raw
+  const colonIdx = raw.lastIndexOf(":")
+  if (colonIdx > 0 && colonIdx < raw.length - 1) return `${alias}${raw.slice(colonIdx)}`
+  return `${alias}:0`
+}
+
+// 同步会话标识字段：session/thread 统一为当前 alias；父会话指针指向父会话当前 alias（或稳定兜底 UUID），
+// 不碰 x-client-request-id（保留逐请求 UUID、重试不变）。
+function rewriteSessionMetaRecord(record, alias, options = {}) {
+  const out = { ...record }
+  out.session_id = alias
+  out.thread_id = alias
+  if (typeof out.conversation_id === "string") out.conversation_id = alias
+  if (typeof out["x-codex-session-id"] === "string") out["x-codex-session-id"] = alias
+  if (typeof out["x-codex-window-id"] === "string") {
+    out["x-codex-window-id"] = rewriteWindowIdWithAlias(out["x-codex-window-id"], alias)
+  }
+  if (typeof out.window_id === "string") out.window_id = rewriteWindowIdWithAlias(out.window_id, alias)
+  if (typeof out.agent_thread_id === "string" && out.agent_thread_id.trim()) out.agent_thread_id = alias
+
+  if (typeof out.parent_session_id === "string" && out.parent_session_id.trim()) {
+    out.parent_session_id = options.parentSessionAlias || stableAliasUuid(`parent-session|${out.parent_session_id.trim()}`)
+  }
+  for (const key of ["parent_thread_id", "forked_from_thread_id"]) {
+    if (typeof out[key] === "string" && out[key].trim()) {
+      out[key] = options.parentThreadAlias || stableAliasUuid(`parent-thread|${out[key].trim()}`)
+    }
+  }
+
+  const nested = parseMetadataRecord(out["x-codex-turn-metadata"])
+  if (nested) {
+    const rewritten = rewriteSessionMetaRecord(nested.record, alias, options)
+    out["x-codex-turn-metadata"] = nested.asString ? JSON.stringify(rewritten) : rewritten
+  }
+  return out
+}
+
+export function applySessionAlias(headers, bodyObj, alias, options = {}) {
   for (const name of ALIAS_HEADERS_ALWAYS) headers.set(name, alias)
   for (const name of ALIAS_HEADERS_IF_PRESENT) {
     if (headers.has(name)) headers.set(name, alias)
   }
-  return { ...bodyObj, prompt_cache_key: alias }
+  if (!options?.syncMetadata) return { ...bodyObj, prompt_cache_key: alias }
+
+  headers.set("session-id", alias)
+  headers.set("thread-id", alias)
+  const headerTurn = parseMetadataRecord(headers.get("x-codex-turn-metadata"))
+  if (headerTurn) headers.set("x-codex-turn-metadata", JSON.stringify(rewriteSessionMetaRecord(headerTurn.record, alias, options)))
+
+  const out = { ...bodyObj, prompt_cache_key: alias }
+  if (bodyObj?.client_metadata && typeof bodyObj.client_metadata === "object" && !Array.isArray(bodyObj.client_metadata)) {
+    out.client_metadata = rewriteSessionMetaRecord(bodyObj.client_metadata, alias, options)
+  }
+  return out
 }
 
 // 粗粒度但保守的混合中英文 token 估算：CJK 字符按 ~1.1 token、其余按 ~0.29 token 计。

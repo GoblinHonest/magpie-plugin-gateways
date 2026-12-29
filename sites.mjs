@@ -173,8 +173,9 @@ export const SITES = Object.freeze({
     // 上游在总输入接近 250K（实测 ~245K）就报 400 上下文上限；向客户端声明 200K，
     // 让客户端提前自动压缩（压缩请求由中间件改道 compactModel），loader 另有 170K token 预算兜底。
     contextLimit: Object.freeze({ context: 200000, input: 200000, output: 128000 }),
-    // 不列 ultra：Codex 的 ultra 会派生子代理，与 Pirten 禁子代理规则冲突；请求里的 ultra 也降为 max。
-    dropUltra: true,
+    // Pirten 现行口径允许使用子代理（每个独立子会话单独计分）：放行多代理/子代理工具，
+    // 并为主/子会话分别隔离会话别名池。请求显式带 reasoning.effort: "ultra" 仍按全局规则归一为 max（不列 ultra 档位）。
+    dropUltra: false,
     // 压缩请求默认由网关中间件改道到 options.compactModel（默认 qingxiang/gpt-6.1-sol），
     // 若仍直达 Pirten loader（中间件未运行等）则本地拦截，不把压缩请求发给上游。
     compactGuard: true,
