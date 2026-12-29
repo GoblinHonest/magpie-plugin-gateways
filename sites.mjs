@@ -146,10 +146,18 @@ export const SITES = Object.freeze({
     baseUrl: "https://api.keyruo.com/v1",
     panelSite: "https://api.keyruo.com",
     // 没有签到活动；上游按会话限制模型回复轮数（实测提示 105 轮）。
-    // 这里把已知上限交给打包器；压缩触发提前到第 85 条模型输出条目。
+    // 与 Pirten 同口径：默认保留原始历史与工具记录（preserveHistory），由
+    // sessionContinuity 做无损 JSON 检查点折叠 + 会话别名轮换，不做有损打包与
+    // 本地转走；压缩请求经 compactGuard 改道 compactModel。
     turnLimit: Object.freeze({ unit: "model", max: 105 }),
-    // 第 85 条模型输出条目即触发压缩（step=15 时首次归档 15 条、保留 70 条原生）。
-    packTriggerModelTurns: 85,
+    preserveHistory: true,
+    sessionContinuity: true,
+    // KEY RUO 网关对大请求首字极慢（2026-12-29 实测：~1KB 5.8s、~80KB 21s、
+    // ~680KB 150s 无任何字节；失败请求 plain ≈ 982KB/约 27 万 token），
+    // 因此折叠预算比 Pirten 的 170K 收紧到 70K，模型窗口声明 150K。
+    continuityTokenBudget: 70000,
+    contextLimit: Object.freeze({ context: 150000, input: 150000, output: 128000 }),
+    compactGuard: true,
     panelUsageAuthoritative: true,
   }),
   pirten: Object.freeze({
@@ -170,6 +178,7 @@ export const SITES = Object.freeze({
     // 双上限长会话续跑：100 轮靠无损 JSON 检查点折叠（80 触发/留 14/固定步长 66），
     // 100 次累计调用靠会话别名轮换（90 次主动轮换 + 撞限去重轮换重试完整历史）。
     sessionContinuity: true,
+    continuityTokenBudget: 170000,
     // 上游在总输入接近 250K（实测 ~245K）就报 400 上下文上限；向客户端声明 200K，
     // 让客户端提前自动压缩（压缩请求由中间件改道 compactModel），loader 另有 170K token 预算兜底。
     contextLimit: Object.freeze({ context: 200000, input: 200000, output: 128000 }),

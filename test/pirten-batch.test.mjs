@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative } from "node:path"
-import { PirtenPlugin, XingchiPlugin } from "../index.mjs"
+import { KeyRuoPlugin, PirtenPlugin, XingchiPlugin } from "../index.mjs"
 import { onRequest as compactOnRequest } from "../pirten-compact.middleware.mjs"
 import { SITES } from "../sites.mjs"
 import { parseTurnFeedback } from "../turn-limits.mjs"
@@ -632,4 +632,47 @@ test("显式 --direct-pirten 支持非 Magpie 直连供应商（如 OpenAI provi
     expect(startParams.modelProvider).toBe("OpenAI")
     expect(startParams.model).toBe(model)
   })
+})
+
+test("KEY RUO 同 Pirten 走 compactGuard：中间件改道 compactModel、直达 loader 本地 503、非法目标 409", async () => {
+  const triggerBody = { model: "keyruo/gpt-6.3-astra", input: [{ type: "compaction_trigger" }] }
+  expect(compactOnRequest({ ...triggerBody, input: [...triggerBody.input] }, { model: "keyruo/gpt-6.3-astra" })).toMatchObject({
+    model: "qingxiang/gpt-6.1-sol",
+  })
+  // 其他供应商不改道
+  expect(compactOnRequest({ model: "xingchi/gpt-6.1-sol", input: [{ type: "compaction_trigger" }] }, { model: "xingchi/gpt-6.1-sol" })).toBeUndefined()
+  // 指向任一不接受压缩的站点（keyruo 或 pirten）都拒绝
+  for (const bad of ["", "keyruo/gpt-6.3-astra", "pirten/gpt-6.3-astra"]) {
+    const rejects = []
+    const ctx = { model: "keyruo/gpt-6.3-astra", options: { compactModel: bad }, reject: (status, message) => { rejects.push([status, message]); return {} } }
+    compactOnRequest({ model: "keyruo/gpt-6.3-astra", input: [{ type: "compaction_trigger" }] }, ctx)
+    expect(rejects).toHaveLength(1)
+    expect(rejects[0][0]).toBe(409)
+    expect(rejects[0][1]).toContain("KEY RUO 不支持上下文压缩")
+  }
+  // 压缩完成后的普通对话（带 compaction 结果项）不误判
+  const followup = { model: "keyruo/gpt-6.3-astra", input: [
+    { role: "user", content: "原始任务" },
+    { type: "compaction", encrypted_content: "magpie1:SGVsbG8" },
+    { role: "user", content: "请继续下一步" },
+  ] }
+  expect(compactOnRequest({ ...followup, input: [...followup.input] }, { model: "keyruo/gpt-6.3-astra" })).toBeUndefined()
+
+  // 直达 loader 的压缩请求被本地拦截，不向 KEY RUO 发出网络请求；pirten 的代码不混用
+  const keyruo = await KeyRuoPlugin({}, {})
+  const client = await keyruo.auth.loader(async () => ({ type: "api", key: "sk-keyruo-compact" }))
+  const original = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = async () => { calls++; return Response.json({ output: [] }) }
+  try {
+    const res = await client.fetch(`${SITES.keyruo.baseUrl}/responses`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-6.3-astra", input: [{ role: "user", content: "历史" }, { type: "compaction_trigger" }], stream: false }),
+    })
+    expect(res.status).toBe(503)
+    expect((await res.json()).error.code).toBe("keyruo_compaction_blocked")
+    expect(calls).toBe(0)
+  } finally {
+    globalThis.fetch = original
+  }
 })

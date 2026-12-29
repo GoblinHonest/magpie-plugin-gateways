@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { AGIPlugin, KeyRuoPlugin, OmniAIPlugin, XingchiPlugin } from "../index.mjs"
+import { AGIPlugin, OmniAIPlugin, XingchiPlugin } from "../index.mjs"
 import { SITES } from "../sites.mjs"
 import { countResponsesModelTurns, packResponsesHistory } from "../history.mjs"
 
@@ -41,13 +41,12 @@ test("packResponsesHistory triggerModelTurns=85：84 不压、第 85 条首次�
   }
 })
 
-test("星驰、AGI、OmniAI 与 KEY RUO loader 默认从第 85 条模型条目起提前压缩，84 条原样发送", async () => {
+test("星驰、AGI 与 OmniAI loader 默认从第 85 条模型条目起提前压缩，84 条原样发送（KEY RUO 改走 sessionContinuity 无损折叠，见 keyruo-limits.test.mjs）", async () => {
   const original = globalThis.fetch
   for (const [factory, site] of [
     [XingchiPlugin, SITES.xingchi],
     [AGIPlugin, SITES.agi],
     [OmniAIPlugin, SITES.omniai],
-    [KeyRuoPlugin, SITES.keyruo],
   ]) {
     expect(site.packTriggerModelTurns).toBe(85)
     const dir = await mkdtemp(join(tmpdir(), "pack85-"))

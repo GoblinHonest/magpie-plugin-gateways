@@ -50,34 +50,51 @@ export function isPirtenCompactRequest(body, headers, path) {
   return false
 }
 
+// 声明 compactGuard 的站点（Pirten 与 KEY RUO）：都不接受上下文压缩请求。
+export const COMPACT_GUARD_SITES = Object.freeze({
+  pirten: "Pirten",
+  keyruo: "KEY RUO",
+})
+
 export function resolveCompactTarget(raw, defaultModel = DEFAULT_PIRTEN_COMPACT_MODEL) {
   if (raw === undefined || raw === null) raw = defaultModel
   const value = String(raw).trim()
   if (value.toLowerCase() === "passthrough") return { mode: "passthrough" }
-  // 只允许 provider/model 形式，且不能指回 pirten 自己（否则改道变成自循环打 Pirten）
-  if (/^[^\s/]+\/.+$/.test(value) && !/^pirten\//i.test(value)) return { mode: "reroute", model: value }
+  // 只允许 provider/model 形式，且不能指回任何不接受压缩的站点（Pirten / KEY RUO）自己
+  const match = /^([^\s/]+)\/.+$/.exec(value)
+  if (match && !Object.hasOwn(COMPACT_GUARD_SITES, match[1].toLowerCase())) {
+    return { mode: "reroute", model: value }
+  }
   return { mode: "reject" }
 }
 
-export function targetsPirtenProvider(body, ctx) {
+export function compactGuardProviderId(body, ctx) {
   const id = ctx?.provider?.id ?? ctx?.providerId
-  if (id === "pirten") return true
+  if (typeof id === "string" && Object.hasOwn(COMPACT_GUARD_SITES, id)) return id
   for (const m of [ctx?.model, body?.model]) {
-    if (typeof m === "string" && /^pirten\//i.test(m)) return true
+    if (typeof m !== "string") continue
+    const prefix = m.split("/")[0]?.toLowerCase()
+    if (prefix && Object.hasOwn(COMPACT_GUARD_SITES, prefix)) return prefix
   }
-  return false
+  return ""
+}
+
+export function targetsPirtenProvider(body, ctx) {
+  return compactGuardProviderId(body, ctx) !== ""
 }
 
 export function compactMiddlewarePlan(body, ctx, path) {
-  if (!targetsPirtenProvider(body, ctx)) return { type: "ignore" }
+  const siteId = compactGuardProviderId(body, ctx)
+  if (!siteId) return { type: "ignore" }
   if (!isPirtenCompactRequest(body, ctx?.headers, path)) return { type: "ignore" }
   const target = resolveCompactTarget(ctx?.options?.compactModel)
   if (target.mode === "passthrough") return { type: "ignore" }
   if (target.mode === "reroute") return { type: "reroute", model: target.model }
+  const siteName = COMPACT_GUARD_SITES[siteId]
   return {
     type: "reject",
     status: 409,
-    message: "Pirten 不支持上下文压缩：已在本地拦截，未消耗 Pirten 调用。请在插件选项 compactModel 中填入已登录的不限轮数供应商模型（如 qingxiang/gpt-6.1-sol）用于改道压缩，或直接新开会话继续。",
+    message: `${siteName} 不支持上下文压缩：已在本地拦截，未消耗 ${siteName} 调用。请在插件选项 compactModel 中填入已登录的不限轮数供应商模型（如 qingxiang/gpt-6.1-sol）用于改道压缩，或直接新开会话继续。`,
   }
 }
 

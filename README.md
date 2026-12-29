@@ -20,7 +20,7 @@
 | JarvisAI | <https://jarvisai.to> | <https://jarvisai.to> |
 
 十一个站点共用 Responses 协议适配、余额读取与签到处理（AGI、KEY RUO、Pirten 没有签到活动，OpenMinds 为每日领取）；动态对话限制只用于需要的站点，
-Apifuli、Apikey Casa、轻享AI、OpenMinds 与 JarvisAI 关闭轮次学习与历史封装；AGI 与 KEY RUO 启用自适应的轮数学习与历史封装；Pirten 默认保留原始会话与工具记录（preserve），不做打包和自动批次切换。下面带日期的线上实测记录来自星驰，
+Apifuli、Apikey Casa、轻享AI、OpenMinds 与 JarvisAI 关闭轮次学习与历史封装；AGI 启用自适应的轮数学习与历史封装；Pirten 与 KEY RUO 默认保留原始会话与工具记录（preserve），由无损检查点续跑接管长会话，不做打包和自动批次切换（KEY RUO 的窗口声明 150K、折叠预算 70K，Pirten 为 200K/170K）。下面带日期的线上实测记录来自星驰，
 不代表其他站点也已完成真实账号验证；各站点的具体模型、分组、签到活动及轮次上限以上游返回为准。
 
 网关是 OpenAI Responses 兼容的编程客户端网关，只放行已知的编程客户端；插件负责
@@ -61,8 +61,8 @@ magpie plugin add ./magpie-plugin-gateways
 `magpie plugin login <供应商id> <1|2|3>`（1 浏览器登录、2 API key、3 网页令牌）完成命令登录，
 命令提示和过期错误都会使用实际供应商 id 与名称。账号、额度、签到、分组模型列表和请求转发都只属于该供应商。同一邮箱在不同站点是两个独立账号，互不覆盖。
 Apifuli、Apikey Casa、轻享AI、OpenMinds 与 JarvisAI 只适配签到/余额和常规供应商能力，
-**不使用对话轮次学习与历史封装**；AGI 与 KEY RUO 使用自适应的轮次学习与历史封装；
-Pirten 默认保留原始会话（preserve）、放行子代理工具（`ultra` 请求降为 `max`，列表保留 `max`/`persistent` 档位），并可在 78 轮或 180K tokens 时通过 Codex 钩子交接。
+**不使用对话轮次学习与历史封装**；AGI 使用自适应的轮次学习与历史封装；
+Pirten 与 KEY RUO 默认保留原始会话（preserve）、放行子代理工具（`ultra` 请求降为 `max`，列表保留 `max`/`persistent` 档位）；Pirten 还可在 78 轮或 180K tokens 时通过 Codex 钩子交接。
 
 浏览器登录会打开对应站点的 `/login`，每次使用独立的临时 profile。网页令牌格式
 与下文相同，需从对应站点获取；只有 API key 时选择该供应商的「API key」方式。
@@ -505,9 +505,10 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
   “当前会话模型已回复 100 轮，达到上限”（与星驰同口径）。自 `0.21.2` 起压缩触发阈值单独提前到
   `packTriggerModelTurns: 85`：第 85 条模型输出条目即首次压缩（默认量子 15 下归档 15 条、保留 70 条原生条目），
   上游预算仍按 100 兜底，学到更紧上限时按学习预算触发。
-- KEY RUO 带一个模型轮数预设 105：上游报错为“当前会话模型已回复 105 轮，达到上限”。
-  该站也可能把这类错误报成 `invalid_request_error`，插件会按消息里的中英文轮数措辞识别并学习。
-  自 `0.21.2` 起与 OmniAI 一样按 `packTriggerModelTurns: 85` 在第 85 条模型输出条目触发压缩（保留 70 条原生）。
+- KEY RUO 带一个模型轮数预设 105：上游报错为“当前会话模型已回复 105 轮，达到上限”（可能报成 `invalid_request_error`）。
+  自 `0.22.0` 起与 Pirten 同口径：默认保留原始会话（`preserveHistory`）并由 `sessionContinuity` 无损检查点折叠 + 会话别名轮换接管长会话，
+  不再按 85 条模型条目做有损打包；撞轮次上限时应急折叠保留最近 4 轮并换别名重试。
+  折叠预算更紧（`keyruoMaxInputTokens: 70000`，Pirten 为 170000），窗口声明 `150K`（Pirten 200K），压缩请求同样经 `compactGuard` 改道 `compactModel`。
 - AGI 带一个模型轮数预设 105：上游报错为“当前会话模型已回复 105 轮，达到上限”，按同口径识别并学习。
   自 `0.21.4` 起同样按 `packTriggerModelTurns: 85` 在第 85 条模型输出条目触发压缩（保留 70 条原生条目）。
 - **OpenMinds 按 token 预算折叠（`0.21.3` 起默认开启）**：参考 `xingchi-turn-guard` 的安全余量口径，OpenMinds 上游
@@ -517,7 +518,8 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
   折叠产物复用现有的 JSONL 检查点格式：**保留全部用户原文**，把归档区旧工具输出截为头尾各 400 字符摘录、剥离归档内旧
   `encrypted_content` 密文并将超大内联 `data:` 媒体在归档中替换为占位说明（从而真正减少上游输入 token，而不是把纯文本
   换个 JSON 容器装起来）；触发估算时对 `encrypted_content` 按每条 256 token 折算，避免 base64 密文长度造成误压。
-  可用 `openmindsTokenFold: false`（或 `openmindsTokenBudget: 0`）关闭，其他站点不受影响。- **Pirten 长会话续跑（`sessionContinuity: true` 默认开启，Pirten 专属）**：
+  可用 `openmindsTokenFold: false`（或 `openmindsTokenBudget: 0`）关闭，其他站点不受影响。
+- **Pirten / KEY RUO 长会话续跑（`sessionContinuity: true` 默认开启）**：
   上游实测确认 Pirten 有**两种彼此独立**的单会话硬上限，且客户端是 ZCode 等编程 Agent 时 Codex Stop 钩子不会触发：
   1. **累计 API 调用上限**：`Pirten: 本会话累计调用已达 100 次上限，请新开会话继续（前面已合格记录不受影响）`（HTTP 400 或 429，200 流式 `response.failed` 帧同样识别）。上游按会话标识累计请求次数，**换别名即可重置计数**：
      - 每累计 **90 次**请求对同一会话主动轮换一次会话别名（同步改写 `session_id`、`x-session-id`、`prompt_cache_key`，并同步已存在的 `session-id`/`thread-id` 等头），**完整保留原始 `input` 历史与原生工具记录**；
@@ -527,8 +529,9 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
      - 归档部分以 JSONL 逐条存放**完整原文（不摘要、不截断工具参数和输出）**，你的原始约束（如「同一会话连续 15~100 轮助手回复」）原文仍在模型上下文里，同时使模型可见的原生历史轮数远低于 100；固定步长保证相邻两轮之间检查点前缀字节级一致（命中上游 Prompt Cache），仅剥离归档中上游不会复用的旧 `reasoning.encrypted_content`；
      - 若上游仍偶发返回轮次上限，插件自动做一次保留最近 **4 轮**的应急折叠 + 换别名再试一次。
   - **路由友好兜底**：若别名重试与应急折叠用尽后仍被拒，插件返回 **HTTP 503**（不含 `上限`/`额度`/`limit`/`quota` 字样）供 Magpie 路由组切换其他账号/成员，避免上游 400 让 Magpie「不换号直接终止」、也避免 429 被当作额度耗尽让 key 休息 15 分钟。
-  - **不做的事（由 `preserveHistory: true` 保证，仅对 Pirten 生效）**：不使用星驰式的有损/半压缩摘要打包（`packResponsesHistory`），不按工具调用次数切 `[EXECUTION BATCH]` 批次（`batchSwitching` 默认关闭），也不启用会丢结构的「每 20 工具调用拆摘要」。设置 `sessionContinuity: false` 可退回 0.17.0 的纯原样透传（撞 100 上限直接把 400/429 交给客户端）。
-  - **其他供应商不受影响**：`preserveHistory` 与 `sessionContinuity` 在代码里严格按站点配置作用域生效，并已移出 `package.json.magpie.options` 全局默认项，避免 Magpie 把默认值物化进 `plugins.json` 后误关星驰/AGI/KEY RUO 的 `historyPacking`。
+  - **不做的事（由 `preserveHistory: true` 保证，Pirten 与 KEY RUO 生效）**：不使用星驰式的有损/半压缩摘要打包（`packResponsesHistory`），不按工具调用次数切 `[EXECUTION BATCH]` 批次（`batchSwitching` 默认关闭），也不启用会丢结构的「每 20 工具调用拆摘要」。设置 `sessionContinuity: false` 可退回 0.17.0 的纯原样透传（撞 100 上限直接把 400/429 交给客户端）。
+  - **KEY RUO 的刻度更紧**：同一套机制，但折叠预算 `keyruoMaxInputTokens` 默认 `70000`（Pirten `pirtenMaxInputTokens` 默认 `170000`），模型窗口声明 `{ context: 150000, input: 150000, output: 128000 }`（Pirten 200K）。KEY RUO 网关对大请求首字极慢（2026-12-29 实测：~1KB 5.8s、~80KB 21s、~680KB 150s 无任何字节），按 70K 预算折叠后出站请求约 210–260KB，配合下文的路由首字时限可避开 60s `no first token` 504。
+  - **其他供应商不受影响**：`preserveHistory` 与 `sessionContinuity` 在代码里严格按站点配置作用域生效，并已移出 `package.json.magpie.options` 全局默认项，避免 Magpie 把默认值物化进 `plugins.json` 后误关星驰/AGI 的 `historyPacking`。
   - **上下文 token 预算保护（针对第三种上限「当前会话上下文已接近 250K 上限」）**：Pirten 在单会话总输入
     （缓存+新增）接近 250K（实测约 245K）时返回 HTTP 400 `当前会话上下文已接近 250K 上限，请直接新开一个会话继续`。
     无损折叠只按模型轮数（80 轮）触发且不减少原文 token，因此大工具输出会话可能在不到 80 轮时就先撞 250K，
@@ -556,7 +559,7 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
     在出站 `instructions` 末尾追加简短的 `[Pirten 会话守护提醒]`，区分主/子会话文案（子代理采用可向主代理澄清但不诱导提前结束任务的稳妥措辞）。
     只改当次出站请求、不写入 `input` 聊天历史；达到 15 模型段且 2 条真实提问后自动撤下恢复原 `instructions`。
   - **压缩请求改道到备用模型（`compactModel`，默认 `qingxiang/gpt-6.1-sol`）**：
-    Pirten 不支持上下文压缩（压缩请求会返回 400「本站不支持上下文压缩」甚至 503「未知模型」），
+    Pirten 与 KEY RUO 都不支持上下文压缩（Pirten 返回 400「本站不支持上下文压缩」甚至 503「未知模型」；KEY RUO 的 `/responses/compact` 与 `compaction_trigger` 均返回 404），
     因此本包通过 `package.json` 的 `magpie.middleware` 注册了一个轻量网关中间件
     （`pirten-compact.middleware.mjs`，只运行在 Magpie 网关进程内，不参与 provider 导出）：
     - 在选供应商之前（`onRequest`）识别发往 Pirten 的压缩请求（`/responses/compact` 路径、
@@ -567,7 +570,7 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
     - 默认值为 `qingxiang/gpt-6.1-sol`（对应插件内置的轻享AI供应商）。**请确保你在 Magpie 中已登录该供应商
       且它有这个模型**；如果没有，在插件「选项」中把 `compactModel` 改成你已登录的不限轮数供应商模型
       （例如 `xingchi/gpt-6.1-sol`、`apifuli/gpt-6.1-sol` 等）。设为 `"passthrough"` 表示显式允许压缩请求发往 Pirten；
-      设为空串或其他非法值/指回 `pirten/...` 时，中间件返回本地 409 拒绝。
+      设为空串、其他非法值或指回 `pirten/...`／`keyruo/...` 时，中间件返回本地 409 拒绝。
     - 双保险：若压缩请求绕过中间件直达 Pirten 的 `loader.fetch`，插件在本地返回
       HTTP 503（`pirten_compaction_blocked`，让 Magpie 路由组能切换到非 Pirten 成员）而不发出上游请求（显式 `compactModel: "passthrough"` 除外）。
       压缩改道成功后，后续普通轮次里若带着 `type: "compaction"` 的检查点结果项，插件也会把它展开为
@@ -592,7 +595,7 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
   1.5s / 3s / 5s 的短退避重试（见下文“Too many pending requests”一节）。
 - 流式请求只预读至首个输出事件，最多等待一秒、检查 64 KiB。开头的明确超限可以重试；
   流已经开始转发后，只更新下一次请求的观察值，保留当前的失败事件，不重放已输出的内容或工具调用。
-- **路由区分**：限轮数供应商（星驰、OmniAI、AGI、KEY RUO、Pirten）与不限轮数供应商
+- **路由区分**：启用历史打包的限轮数供应商（星驰、OmniAI、AGI）与不限轮数供应商
   （ChatflowsAI、Apifuli、Apikey Casa、轻享AI、OpenMinds）分开处理。在限轮数
   供应商上，原文能打包压进预算的长会话照常提前打包发送；打包后仍超预算（含未完成工具
   调用无法安全打包、关闭 `historyPacking` 直接撞限）时，在调用上游之前就返回零输出 502
@@ -783,12 +786,13 @@ Magpie 三项的响应头及对应的用量记录均确认服务商为 `xingchi`
 | 选项 | 默认值 | 用途 |
 | --- | --- | --- |
 | `historyPacking` | `true` | 在原会话内合并较早的原文；无需 Codex 钩子（Pirten 因默认 `preserveHistory: true` 不受影响）。 |
-| `preserveHistory` | Pirten 默认开启（不在全局选项页显示，可手填） | 仅对 Pirten 生效：关闭星驰式摘要打包与预拦截，由 `sessionContinuity` 无损续跑接管。 |
-| `sessionContinuity` | Pirten 默认开启（可手填 `false` 关闭） | Pirten 专属双上限续跑：80 轮无损 JSON 检查点折叠（留 14 轮）+ 会话别名每 90 次调用轮换及撞限静默重试。 |
+| `preserveHistory` | Pirten / KEY RUO 默认开启（不在全局选项页显示，可手填） | 仅对声明该开关的站点生效：关闭星驰式摘要打包与预拦截，由 `sessionContinuity` 无损续跑接管。 |
+| `sessionContinuity` | Pirten / KEY RUO 默认开启（可手填 `false` 关闭） | 双上限续跑：80 轮无损 JSON 检查点折叠（留 14 轮）+ 会话别名每 90 次调用轮换及撞限静默重试。两个站点共用机制，数值各自独立。 |
 | `pirtenMaxInputTokens` | `170000` | 仅 Pirten `sessionContinuity` 生效：发送前输入 token 预算高水位（撞 250K 后自动学习收紧）。 |
-| `compactModel` | `qingxiang/gpt-6.1-sol` | Pirten 压缩请求改道目标（`provider/model` 格式，经 Magpie 备用供应商执行）；设为 `"passthrough"` 允许发往 Pirten；非法值在本地 409 拒绝。 |
+| `keyruoMaxInputTokens` | `70000` | 仅 KEY RUO `sessionContinuity` 生效：发送前输入 token 预算高水位；KEY RUO 网关大请求首字极慢，默认比 Pirten 收紧到 70K。 |
+| `compactModel` | `qingxiang/gpt-6.1-sol` | Pirten / KEY RUO 压缩请求改道目标（`provider/model` 格式，经 Magpie 备用供应商执行）；设为 `"passthrough"` 允许发往原站点；非法值或指回 Pirten/KEY RUO 自身时本地 409 拒绝。 |
 | `codexHandoffDirectPirten` | `false` | 允许 Codex 自动续接钩子处理不经 Magpie、直接以 `OpenAI` provider 连 `api.pirten.com`（或 `free.pirten.com`）的会话（需配合钩子参数 `--direct-pirten`）。 |
-| `presetTurnLimits` | `true` | 使用站点已知的模型轮数上限提前压缩（星驰、AGI、OmniAI、KEY RUO 均按 `packTriggerModelTurns: 85` 提前到第 85 条模型输出条目触发，其中 OmniAI/KEY RUO 自 `0.21.2`、星驰/AGI 自 `0.21.4` 起生效；预算与转走门槛仍受各站上限 100/105 及学习值约束；归档均按 `repackQuantum` 对齐留余量）。设为 `false` 后只按上游报错动态学习。 |
+| `presetTurnLimits` | `true` | 使用站点已知的模型轮数上限提前压缩（星驰、AGI、OmniAI 按 `packTriggerModelTurns: 85` 在第 85 条模型输出条目触发，OmniAI 自 `0.21.2`、星驰/AGI 自 `0.21.4` 起生效；Pirten 与 KEY RUO 改由 `sessionContinuity` 的 80 轮无损折叠接管，不再按 85 条打包）。设为 `false` 后只按上游报错动态学习。 |
 | `batchSwitching` | `false` | 执行批次切换（可选）：每约 20 次工具调用改写为任务摘要 + 最近 10 对原生工具并轮换会话标识。所有站点默认关闭，显式设为 `true` 开启。 |
 | `openmindsTokenFold` | `true` | OpenMinds 专属 Responses 按 token 预算无损折叠开关；设为 `false` 关闭。 |
 | `openmindsTokenBudget` | `260000` | OpenMinds 触发折叠的估算 token 预算（超预算后折叠至 72% 低水位）（范围 100000–300000；设 `0` 关闭折叠），触发时计入 `instructions`/`tools` 开销。 |

@@ -1841,13 +1841,13 @@ const PASS_RATE_COOLDOWN_MS = 2 * 60 * 1000
 const passRateCooldowns = new Map()
 // 会话边界兜底：返回 503（不是 400/429），且文案不含“上限/额度/limit/quota”，
 // 避免 Magpie 把 key 误判为 failQuota 休息 15 分钟，同时允许路由组切换下一成员。
-function pirtenSessionBoundaryResponse(kind) {
-  const code = kind === "turn" ? "pirten_turn_boundary" : kind === "context" ? "pirten_context_boundary" : "pirten_call_boundary"
+function siteSessionBoundaryResponse(site, kind) {
+  const code = `${site.id}_${kind}_boundary`
   const message = kind === "turn"
-    ? "Pirten session turn boundary reached after lossless checkpoint handoff; routing may switch to another account or start a fresh session."
+    ? `${site.name} session turn boundary reached after lossless checkpoint handoff; routing may switch to another account or start a fresh session.`
     : kind === "context"
-      ? "Pirten session context size reached provider cap after local budget compaction; routing may switch to another account or start a fresh session."
-      : "Pirten session call boundary reached after session-alias rollover; routing may switch to another account or start a fresh session."
+      ? `${site.name} session context size reached provider cap after local budget compaction; routing may switch to another account or start a fresh session.`
+      : `${site.name} session call boundary reached after session-alias rollover; routing may switch to another account or start a fresh session.`
   return Response.json({
     error: { type: "upstream_error", code, message },
   }, { status: 503 })
@@ -1983,11 +1983,15 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
   // 关闭对话限制的站点（conversationLimits:false）不受此拦截影响。
   const turnLimitedSite = conversationLimits
   const routeAwayLongSessions = !preserveHistory && options?.routeAwayLongSessions !== false
-  // 无损检查点折叠 + 会话别名轮换：Pirten 默认开启（可 sessionContinuity: false 关闭）。
+  // 无损检查点折叠 + 会话别名轮换：Pirten / KEY RUO 默认开启（可 sessionContinuity: false 关闭）。
   const sessionContinuity = site.sessionContinuity === true && options?.sessionContinuity !== false
   // Pirten 通过率轻提醒：默认开启（pirtenQualityAssist: false 关闭），仅作用于本站同源 Responses 出站请求。
   const pirtenQualityAssistEnabled = site.id === "pirten" && options?.pirtenQualityAssist !== false
-  const pirtenMaxInputTokens = Number(options?.pirtenMaxInputTokens) > 0 ? Number(options.pirtenMaxInputTokens) : 170000
+  // 折叠 token 预算按站点生效：Pirten 170000（pirtenMaxInputTokens 覆盖），
+  // KEY RUO 70000（keyruoMaxInputTokens 覆盖，上游大请求首字极慢）。
+  const siteMaxInputTokens = Number(options?.[`${site.id}MaxInputTokens`]) > 0
+    ? Number(options[`${site.id}MaxInputTokens`])
+    : Number(site.continuityTokenBudget) > 0 ? Number(site.continuityTokenBudget) : 170000
   // 仅站点声明 tokenFold（OpenMinds）时启用；conversationLimits 保持 false 不影响轮数学习/打包。
   const openmindsTokenFold = site.tokenFold && options?.openmindsTokenFold !== false &&
     Number(options?.openmindsTokenBudget) !== 0
@@ -2843,7 +2847,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
             let lastSentAlias = ""
             let callLimitRetries = 0
             let contextLimitRetries = 0
-            let contextBudgetTokens = pirtenMaxInputTokens
+            let contextBudgetTokens = siteMaxInputTokens
             let emergencyFoldRetried = false
             const applyBatchHeaders = (index) => {
               if (!batchEnabled || index < 1 || claudeRequest || !credentialAllowed) return
@@ -3052,7 +3056,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                 }
               }
               // 双保险：网关中间件已在选供应商前把压缩请求改道到 compactModel；
-              // 若压缩请求仍直达 Pirten，则本地拦截，不把压缩请求发给上游。
+              // 若压缩请求仍直达本站（Pirten / KEY RUO），则本地拦截，不把压缩请求发给上游。
               if (site.compactGuard && options?.compactModel !== "passthrough") {
                 try {
                   const parsedRaw = JSON.parse(originalText)
@@ -3061,8 +3065,8 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                     return Response.json({
                       error: {
                         type: "invalid_request_error",
-                        code: "pirten_compaction_blocked",
-                        message: "Pirten does not accept context compaction; compactModel middleware was not reached, so routing should try a non-Pirten member or the client should start a new session.",
+                        code: `${site.id}_compaction_blocked`,
+                        message: `${site.name} does not accept context compaction; compactModel middleware was not reached, so routing should try a non-${site.name} member or the client should start a new session.`,
                       },
                     }, { status: 503 })
                   }
@@ -3420,7 +3424,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                     continue
                   }
                   if (res.body) await res.body.cancel().catch(() => {})
-                  return pirtenSessionBoundaryResponse("call")
+                  return siteSessionBoundaryResponse(site, "call")
                 }
                 if (turnLimitHit) {
                   if (!emergencyFoldRetried) {
@@ -3432,7 +3436,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                     continue
                   }
                   if (res.body) await res.body.cancel().catch(() => {})
-                  return pirtenSessionBoundaryResponse("turn")
+                  return siteSessionBoundaryResponse(site, "turn")
                 }
                 // 第三种上限：当前会话上下文已接近 250K 上限。收紧学习预算并缩减归档体积后换别名重试；
                 // 重试仍失败返回 503（无「上限/额度/limit/quota」字样），避免 Magpie 误判 failQuota 休息 key 15 分钟。
@@ -3453,7 +3457,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                     continue
                   }
                   if (res.body) await res.body.cancel().catch(() => {})
-                  return pirtenSessionBoundaryResponse("context")
+                  return siteSessionBoundaryResponse(site, "context")
                 }
               }
               if (scope && feedback !== undefined) {

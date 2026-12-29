@@ -4,6 +4,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { AGIPlugin, KeyRuoPlugin } from "../index.mjs"
 import { SITES } from "../sites.mjs"
+import {
+  countPirtenModelTurns, isPirtenCheckpointItem,
+} from "../pirten-continuity.mjs"
 
 const json = data => Response.json({ code: 0, data })
 const userCount = input => input.filter(item => item?.role === "user").length
@@ -157,59 +160,118 @@ test("AGI 学习更紧的轮次上限并压缩历史", async () => {
   })
 })
 
-test("KEY RUO 按 105 轮上限提前压缩，并识别上游的模型轮数报错", async () => {
+test("KEY RUO 默认保留原历史：106 轮先折成无损检查点发送，未到 80 轮原样发送", async () => {
   await withDirectory(async directory => {
     const sent = []
     await withFetch(async (url, init) => {
       expect(String(url)).toBe(`${SITES.keyruo.baseUrl}/responses`)
-      const input = JSON.parse(init.body).input
-      const assistants = input.filter(item => item?.role === "assistant").length
-      sent.push(assistants)
-      if (assistants > 50) return Response.json({ error: {
-        code: "invalid_request_error",
-        message: "当前会话模型已回复 105 轮，达到上限。Codex 请输入 /compact 压缩上下文后继续，或输入 /new 新开会话。" +
-          "This conversation has reached 105 model turns. Run /compact to continue with a summarized context, or /new to start a new session.",
-      } }, { status: 400 })
+      sent.push(JSON.parse(init.body))
       return Response.json({ status: "completed", output: [] })
     }, async () => {
       const plugin = await KeyRuoPlugin({ directory })
       const client = await plugin.auth.loader(async () => accounts.keyruo)
-      const response = await client.fetch(`${SITES.keyruo.baseUrl}/responses`, {
+      const post = input => client.fetch(`${SITES.keyruo.baseUrl}/responses`, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model: "gpt-6.1-sol", input: conversation(106) }),
+        body: JSON.stringify({ model: "gpt-6.1-sol", input }),
       })
-      expect(response.status).toBe(200)
-      // 首次按预设 105 打包（对齐后约 90 条）；收到 rejectedAt 报错后按学到的 45 预算再打包（约 39 条）。
-      expect(sent[0]).toBeLessThanOrEqual(100)
-      expect(sent.length).toBeGreaterThanOrEqual(2)
-      expect(sent.at(-1)).toBeLessThan(sent[0])
+      expect((await post(conversation(106))).status).toBe(200)
+      expect((await post(conversation(20))).status).toBe(200)
     })
+    expect(sent).toHaveLength(2)
+    // 106 轮：Pirten 同款无损 JSON 检查点折叠（80 触发/留 14），可见模型轮 < 80
+    expect(isPirtenCheckpointItem(sent[0].input[0])).toBe(true)
+    expect(countPirtenModelTurns(sent[0].input)).toBeLessThan(80)
+    expect(JSON.stringify(sent[0].input[0])).toContain("Keep exact value 0")
+    // 20 轮：未触发折叠，原样发送
+    expect(isPirtenCheckpointItem(sent[1].input[0])).toBe(false)
+    expect(sent[1].input.length).toBe(conversation(20).length)
   })
 })
 
-test("KEY RUO 学习轮数并在超限后压缩历史", async () => {
+test("KEY RUO 撞轮次上限时应急无损折叠保留最近 4 轮并换会话别名重试，客户端拿到 200", async () => {
   await withDirectory(async directory => {
     const sent = []
     await withFetch(async (url, init) => {
       expect(String(url)).toBe(`${SITES.keyruo.baseUrl}/responses`)
-      const body = JSON.parse(init.body)
-      sent.push(userCount(body.input))
-      if (userCount(body.input) > 10) return Response.json({ error: {
+      sent.push({ body: JSON.parse(init.body), headers: new Headers(init.headers) })
+      if (sent.length === 1) return Response.json({ error: {
         code: "session_turn_limit_exceeded", message: "当前会话已满 10 轮对话",
       } }, { status: 400 })
       return Response.json({ status: "completed", output: [] })
     }, async () => {
       const plugin = await KeyRuoPlugin({ directory })
       const client = await plugin.auth.loader(async () => accounts.keyruo)
-      for (let round = 0; round < 2; round++) {
-        const response = await client.fetch(`${SITES.keyruo.baseUrl}/responses`, {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ model: "gpt-6.1-sol", input: conversation(21) }),
-        })
-        expect(response.status).toBe(200)
-      }
-      expect(sent).toEqual([21, 6, 6])
-      expect(await readdir(directory)).toContain("xingchi-turn-limits.json")
+      const response = await client.fetch(`${SITES.keyruo.baseUrl}/responses`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "session-id": "keyruo-turn-limit-session" },
+        body: JSON.stringify({ model: "gpt-6.1-sol", input: conversation(21) }),
+      })
+      expect(response.status).toBe(200)
     })
+    expect(sent).toHaveLength(2)
+    expect(countPirtenModelTurns(sent[0].body.input)).toBe(20)
+    expect(isPirtenCheckpointItem(sent[1].body.input[0])).toBe(true)
+    expect(countPirtenModelTurns(sent[1].body.input)).toBeLessThanOrEqual(4)
+    expect(sent[1].body.prompt_cache_key).not.toBe(sent[0].body.prompt_cache_key)
   })
+})
+
+function heavyHistory(turns, outputChars) {
+  const input = [{ role: "user", content: "RULE: 始终保持核心目标不变" }]
+  for (let t = 1; t <= turns; t++) {
+    input.push({ type: "function_call", id: `fc_${t}`, call_id: `call_${t}`, name: "read_file", arguments: JSON.stringify({ path: `src/file-${t}.ts` }) })
+    input.push({ type: "function_call_output", call_id: `call_${t}`, output: `文件${t}:` + "abcdefgh ijklmno ".repeat(Math.ceil(outputChars / 16)).slice(0, outputChars) })
+  }
+  input.push({ role: "user", content: "最新指令：请继续下一步" })
+  return input
+}
+
+test("KEY RUO 默认 70K token 预算提前折档（比 Pirten 170K 紧），并可由 keyruoMaxInputTokens 覆盖", async () => {
+  await withDirectory(async directory => {
+    const sent = []
+    await withFetch(async (url, init) => {
+      sent.push(JSON.parse(init.body))
+      return Response.json({ status: "completed", output: [] })
+    }, async () => {
+      const plugin = await KeyRuoPlugin({ directory })
+      const client = await plugin.auth.loader(async () => accounts.keyruo)
+      const post = input => client.fetch(`${SITES.keyruo.baseUrl}/responses`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-6.1-sol", input }),
+      })
+      // ~82K token 超 70K 预算 → 折叠到低水位，保留用户原文与成对工具
+      expect((await post(heavyHistory(14, 20000))).status).toBe(200)
+      // ~35K token 低于 70K → 原样
+      expect((await post(heavyHistory(6, 20000))).status).toBe(200)
+
+      const wider = await KeyRuoPlugin({ directory }, { keyruoMaxInputTokens: 90000 })
+      const wideClient = await wider.auth.loader(async () => accounts.keyruo)
+      expect((await wideClient.fetch(`${SITES.keyruo.baseUrl}/responses`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-6.1-sol", input: heavyHistory(14, 20000) }),
+      })).status).toBe(200)
+    })
+    expect(isPirtenCheckpointItem(sent[0].input[0])).toBe(true)
+    expect(JSON.stringify(sent[0].input)).toContain("RULE: 始终保持核心目标不变")
+    expect(JSON.stringify(sent[0].input)).toContain("最新指令：请继续下一步")
+    expect(isPirtenCheckpointItem(sent[1].input[0])).toBe(false)
+    expect(isPirtenCheckpointItem(sent[2].input[0])).toBe(false)
+  })
+})
+
+test("KEY RUO 站点限制与 Pirten 同口径：保留原历史、无损续跑、压缩改道，窗口 150K、折叠预算 70K", async () => {
+  const site = SITES.keyruo
+  expect(site.preserveHistory).toBe(true)
+  expect(site.sessionContinuity).toBe(true)
+  expect(site.compactGuard).toBe(true)
+  expect(site.continuityTokenBudget).toBe(70000)
+  expect(site.contextLimit).toEqual({ context: 150000, input: 150000, output: 128000 })
+  expect(site.turnLimit).toEqual({ unit: "model", max: 105 })
+  const plugin = await KeyRuoPlugin({}, {})
+  const cfg = {}
+  await plugin.config(cfg)
+  expect(cfg.provider.keyruo.models["gpt-6.3-astra"].limit).toEqual({ context: 150000, input: 150000, output: 128000 })
+  // Pirten 数值保持原样
+  expect(SITES.pirten.continuityTokenBudget).toBe(170000)
+  expect(SITES.pirten.contextLimit).toEqual({ context: 200000, input: 200000, output: 128000 })
 })

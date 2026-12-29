@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { OpenMindsPlugin, KeyRuoPlugin } from "../index.mjs"
+import { AGIPlugin, OpenMindsPlugin } from "../index.mjs"
 import { SITES } from "../sites.mjs"
 import {
   enforcePirtenTokenBudget, estimateContextBudgetTokens, estimatePirtenTokens, isPirtenCheckpointItem,
@@ -136,23 +136,23 @@ test("OpenMinds loader 默认仅对大 token Responses 折叠，不开轮数学�
   }
 })
 
-test("非 OpenMinds 站点（KEY RUO）不受 openmindsTokenBudget 影响", async () => {
+test("非 OpenMinds 站点（AGI）不受 openmindsTokenBudget 影响", async () => {
   const original = globalThis.fetch
-  const dir = await mkdtemp(join(tmpdir(), "kr-notf-"))
+  const dir = await mkdtemp(join(tmpdir(), "agi-notf-"))
   let sentBody
   try {
     globalThis.fetch = async (input, init) => {
       sentBody = JSON.parse(typeof init.body === "string" ? init.body : await new Response(init.body).text())
       return Response.json({ status: "completed", output: [] })
     }
-    const plugin = await KeyRuoPlugin({ directory: dir }, { openmindsTokenBudget: 100000 })
-    const client = await plugin.auth.loader(async () => ({ type: "api", key: "sk-keyruo-notf" }))
+    const plugin = await AGIPlugin({ directory: dir }, { openmindsTokenBudget: 100000 })
+    const client = await plugin.auth.loader(async () => ({ type: "api", key: "sk-agi-notf" }))
     const input = [{ role: "user", content: "hi" }, ...heavyHistory(12, 20000)]
-    await client.fetch(`${SITES.keyruo.baseUrl}/responses`, {
+    await client.fetch(`${SITES.agi.baseUrl}/responses`, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ model: "gpt-6.1-sol", input }),
     })
-    expect(sentBody.input.length).toBe(input.length) // KEY RUO 只按 85 模型条目轮数打包，12 轮不折；也不会按 openmindsTokenBudget 折
+    expect(sentBody.input.length).toBe(input.length) // AGI 只按 85 模型条目轮数打包，12 轮不折；也不会按 openmindsTokenBudget 折
   } finally {
     globalThis.fetch = original
     await rm(dir, { recursive: true, force: true })

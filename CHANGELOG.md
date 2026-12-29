@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.22.0
+
+### Added
+
+- **KEY RUO 默认改用 Pirten 同款长会话限制（`preserveHistory` + `sessionContinuity` + `compactGuard`）**：KEY RUO 网关对大请求首字极慢（2026-12-29 实测：~1KB 5.8s、~80KB 21s、~680KB 150s 无任何字节；失败请求 plain ≈ 982KB / 约 27 万 token），原先按 85 条模型条目做有损打包，长历史和工具输出仍会把 ~1MB 请求原样发上游，触发 Magpie 路由组 60s `no first token` → 504，随后重试拖成 502。
+  - `preserveHistory: true`：不做星驰式摘要打包、不按工具调用切批次、不在本地转走长会话（与 Pirten 一致）。
+  - `sessionContinuity: true`：80 个可见模型轮触发无损 JSON 检查点折叠（保留最近 14 轮、用户原文不删、旧工具输出截为头尾各 400 字符、剥离归档内旧 `encrypted_content`）；会话别名每 90 次调用轮换；撞轮次/累计调用上限时应急折叠保留最近 4 轮并换别名静默重试；用尽后返回 503（`keyruo_turn_boundary` / `keyruo_call_boundary` / `keyruo_context_boundary`，不含「上限/额度/limit/quota」字样）供路由切换。
+  - **折叠预算按站点生效**：KEY RUO 默认 `keyruoMaxInputTokens: 70000`（Pirten 保持 `pirtenMaxInputTokens: 170000`，可用 `pirtenMaxInputTokens` / `keyruoMaxInputTokens` 各自覆盖），折叠水位为预算的 72%；出站请求从 ~1MB 压到约 210–260KB。
+  - `contextLimit` 声明为 `{ context: 150000, input: 150000, output: 128000 }`（Pirten 保持 200K），让客户端更早自动压缩。
+  - `compactGuard: true`：KEY RUO 与 Pirten 一样不接受上下文压缩（`/responses/compact` 与 `compaction_trigger` 实测均 404 `Upstream request failed`）；网关中间件把压缩请求改道 `compactModel`，直达 loader 时本地返回 503 `keyruo_compaction_blocked`，`compactModel` 指回 `keyruo/…` 或 `pirten/…` 时本地 409。
+  - 行为变化：KEY RUO 不再按 `packTriggerModelTurns: 85` 打包（`turnLimit: 105` 仅作上游上限与学习口径）；`pirtenQualityAssist` 等 Pirten 专属能力不受影响。
+- 版本号按内容增量升到 `0.22.0`。
+
 ## 0.21.7
 
 ### Fixed
