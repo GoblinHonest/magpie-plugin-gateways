@@ -138,6 +138,100 @@ export function isPirtenCheckpointItem(item) {
   return typeof text === "string" && text.startsWith(PIRTEN_CHECKPOINT_HEADER)
 }
 
+export const PIRTEN_QUALITY_ASSIST_MARK = "[Pirten 会话守护提醒]"
+
+const QUALITY_ASSIST_WRAPPERS = [
+  /<environment_context>[\s\S]*?<\/environment_context>/gi,
+  /<system-reminder>[\s\S]*?<\/system-reminder>/gi,
+  /<codex_apps_client_time_context>[\s\S]*?<\/codex_apps_client_time_context>/gi,
+  /<permissions instructions>[\s\S]*?<\/permissions instructions>/gi,
+  /<skills_instructions>[\s\S]*?<\/skills_instructions>/gi,
+  /<collaboration_mode>[\s\S]*?<\/collaboration_mode>/gi,
+  /<INSTRUCTIONS>[\s\S]*?<\/INSTRUCTIONS>/gi,
+  /<subagent_notification>[\s\S]*?<\/subagent_notification>/gi,
+  /<turn_aborted>[\s\S]*?<\/turn_aborted>/gi,
+  /<turn-guard-(?:checkpoint|session-handoff)[^>]*>[\s\S]*?<\/turn-guard-(?:checkpoint|session-handoff)>/gi,
+  /<pirten-continuation-checkpoint>[\s\S]*?<\/pirten-continuation-checkpoint>/gi,
+]
+
+// 剥掉 Codex 自动注入的上下文包装块与检查点归档，剩余非空文本才视为真实用户提问。
+export function stripQualityAssistWrappers(text) {
+  if (typeof text !== "string" || !text) return ""
+  let out = text
+  for (const pattern of QUALITY_ASSIST_WRAPPERS) out = out.replace(pattern, "")
+  out = out.replace(/^#\s*AGENTS\.md instructions for [^\n]*\n?/gim, "")
+  return out.trim()
+}
+
+export function isGenuinePirtenUserItem(item) {
+  if (!item || typeof item !== "object") return false
+  if (item.role !== "user") return false
+  if (item.type !== undefined && item.type !== "message") return false
+  if (isPirtenCheckpointItem(item)) return false
+  if (typeof item.content === "string") return stripQualityAssistWrappers(item.content).length > 0
+  if (!Array.isArray(item.content)) return false
+  return item.content.some(part =>
+    part && typeof part === "object" && typeof part.text === "string" && !part.thought &&
+    stripQualityAssistWrappers(part.text).length > 0)
+}
+
+export function countGenuinePirtenUserPrompts(input) {
+  if (!Array.isArray(input)) return 0
+  let count = 0
+  for (const item of input) {
+    if (!isGenuinePirtenUserItem(item)) continue
+    const text = typeof item.content === "string"
+      ? item.content
+      : item.content.map(part => part && typeof part.text === "string" ? part.text : "").join("\n")
+    if (/<pirten-continuation-checkpoint\b/i.test(text)) continue
+    count++
+  }
+  return count
+}
+
+// 精简版通过率轻提醒文案：不内嵌 429/脱敏/图片公告；子代理不诱导为等回复提前结束任务。
+export function buildPirtenQualityAssistGuidance(modelTurns, userPrompts, isSubagent) {
+  const lines = [
+    "Pirten 会话质量提示：单个独立会话需要至少 2 轮真实用户提问/互动，以及至少 15 轮助手回复（含工具调用），并等待回复完整结束。会话以 Pirten 服务端的实际切分为准。",
+  ]
+  if (isSubagent) {
+    lines.push("这是独立子代理会话，需单独满足上述条件。只完成分配给你的独立模块，避免与其他子代理重复同一任务或同一提示词。")
+  } else {
+    lines.push("允许使用子代理。让每个子代理负责完整、独立且不同的模块；不要频繁拆出“问一句/查一行就关闭”的短任务，也不要向多个子代理发送重复任务或相同提示词。")
+  }
+  if (modelTurns < 15) {
+    lines.push("若当前任务仍有实质工作，请继续完成计划中的步骤；不要为了轮数制造填充内容。")
+  }
+  if (userPrompts < 2) {
+    lines.push(isSubagent
+      ? "若任务范围不明确或需要进一步澄清、验收，可向主代理提出具体问题；不得伪造用户消息、重复提问或只为达标而延长会话。完成分配模块后正常汇报结束，不为凑轮数硬撑。"
+      : "若任务确实需要进一步澄清或验收，可向用户提出具体问题并等待真实回复；不得伪造用户消息、重复提问或只为达标而延长会话。")
+  }
+  lines.push("任务已完成且没有有价值的后续时应正常结束，不要为了判卷凑轮数。")
+  return `${PIRTEN_QUALITY_ASSIST_MARK}\n${lines.join("\n")}`
+}
+
+// 仅作用于 Pirten 出站 Responses 请求：在折叠后的最终 input 上统计，未达标时追加到 instructions 末尾；
+// 达标或已含提醒标记时原样返回，不修改入参。
+export function withPirtenQualityAssist(body) {
+  if (!body || typeof body !== "object" || !("input" in body)) return body
+  const instructions = typeof body.instructions === "string" ? body.instructions : ""
+  if (instructions.includes(PIRTEN_QUALITY_ASSIST_MARK)) return body
+
+  const modelTurns = Array.isArray(body.input) ? countPirtenModelTurns(body.input) : 0
+  const userPrompts = Array.isArray(body.input)
+    ? countGenuinePirtenUserPrompts(body.input)
+    : (stripQualityAssistWrappers(body.input).length > 0 ? 1 : 0)
+  if (modelTurns >= 15 && userPrompts >= 2) return body
+
+  const isSubagent = subagentSessionInfo(null, body).isSubagent
+  const guidance = buildPirtenQualityAssistGuidance(modelTurns, userPrompts, isSubagent)
+  return {
+    ...body,
+    instructions: [instructions, guidance].filter(value => typeof value === "string" && value.trim()).join("\n\n"),
+  }
+}
+
 export function foldPirtenLosslessHistory(input, {
   triggerTurns = 80,
   retainTurns = 14,

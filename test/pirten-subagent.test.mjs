@@ -133,7 +133,7 @@ test("applySessionAlias syncMetadata 同步 body 元数据、嵌套/HTTP turn-me
   expect(legacy.client_metadata.thread_id).toBe(S1_THREAD)
 })
 
-test("Pirten 放行子代理工具且主/子分池隔离、元数据与父子指针和 Codex full 头一致、instructions 零注入", async () => {
+test("Pirten 放行子代理工具且主/子分池隔离、元数据与父子指针和 Codex full 头一致（关闭提醒时 instructions 零注入）", async () => {
   await withDirectory(async directory => {
     const seen = []
     const original = globalThis.fetch
@@ -144,7 +144,7 @@ test("Pirten 放行子代理工具且主/子分池隔离、元数据与父子指
     const pool = new SessionAliasPool({ rotateEvery: 90 })
     try {
       const plugin = await PirtenPlugin({ directory }, {
-        presetTurnLimits: true, toolProbe: false, sessionAliasPool: pool,
+        presetTurnLimits: true, toolProbe: false, sessionAliasPool: pool, pirtenQualityAssist: false,
         codexFingerprint: "full", codexAutoVersion: false, codexVersion: "0.180.0",
       })
       const client = await plugin.auth.loader(async () => ({ type: "api", key: "sk-pirten-sub" }))

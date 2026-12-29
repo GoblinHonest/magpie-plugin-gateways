@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.21.6
+
+### Added
+
+- **Pirten 通过率轻提醒（默认开启，`pirtenQualityAssist: false` 关闭）**：参考 `xingchi-turn-guard` 的核心轻提醒，仅作用于同源 Pirten 的出站 Responses 请求（Pirten 独立供应商与星驰合并卡片下 `metadata.site: "pirten"` 账号），不影响其他站点。
+  - 触发条件：在无损折叠/归档之后的最终 `input` 上统计，当前原生模型段 `< 15` 或真实用户提问 `< 2` 时，将 `[Pirten 会话守护提醒]` 追加到出站 `instructions` 末尾；两者达标后自动停止追加、恢复原始 `instructions`（`originalText` 不含提醒，跨阈值不会被旧文本残留污染），已含提醒标记时幂等去重。
+  - 真实提问口径：统计 `role: "user"` 条目时剥除 `<environment_context>`、`<system-reminder>`、`<subagent_notification>` 等注入包装，并额外排除插件自己的 `<pirten-continuation-checkpoint>` 检查点归档消息。
+  - 文案与边界：采用精简版核心文案（不含参考项目中的 429/脱敏/图片公告长段）。子代理分支采用稳妥措辞（可向主代理提出具体问题、不伪造用户消息、完成分配模块正常汇报结束，不诱导为等回复而提前终止当前轮）。提醒只改当次出站 `instructions`，不写入 `input` 历史。
+
 ## 0.21.5
 
 ### Changed

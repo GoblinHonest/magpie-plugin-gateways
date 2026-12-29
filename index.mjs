@@ -40,7 +40,7 @@ import { expandPirtenCompactionItems, isPirtenCompactRequest } from "./pirten-co
 import {
   SessionAliasPool, applySessionAlias, enforcePirtenTokenBudget, estimatePirtenTokens, estimateContextBudgetTokens,
   foldPirtenLosslessHistory, isPirtenCallLimitMessage, isPirtenContextLimitMessage,
-  isPirtenTurnLimitMessage, sessionIdentityKey, stableAliasUuid, subagentSessionInfo,
+  isPirtenTurnLimitMessage, sessionIdentityKey, stableAliasUuid, subagentSessionInfo, withPirtenQualityAssist,
 } from "./pirten-continuity.mjs"
 import {
   hasResponseOutput, isClientRejection, isNonInteractiveClientRejection, isResponsesPost,
@@ -1011,6 +1011,7 @@ function batchSessionUuid(seed, tag, index) {
 function normalizeResponsesBody(text, {
   historyPacking = true, maxTurns, maxModelTurns, preserveMax = false, dropUltra = false, expandCompaction = false,
   forceXhigh = false, aggressive = false, userInputOnly = false, repackQuantum, packTriggerModelTurns, tokenFold, batch, losslessFold,
+  qualityAssist = false,
 } = {}) {
   let body
   try {
@@ -1108,7 +1109,10 @@ function normalizeResponsesBody(text, {
       maxTokens: tokenFold.budgetTokens,
       estimate: estimateContextBudgetTokens,
     })
-  }  return JSON.stringify(body)
+  }
+  // 通过率轻提醒放在折叠/打包之后：基于最终发往上文的 input 统计，只在出站副本上追加 instructions。
+  const finalBody = qualityAssist ? withPirtenQualityAssist(body) : body
+  return JSON.stringify(finalBody)
 }
 
 // 上游明确拒绝 max 档位时（而不是静默忽略），才把这次请求降级到 xhigh。
@@ -1981,6 +1985,8 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
   const routeAwayLongSessions = !preserveHistory && options?.routeAwayLongSessions !== false
   // 无损检查点折叠 + 会话别名轮换：Pirten 默认开启（可 sessionContinuity: false 关闭）。
   const sessionContinuity = site.sessionContinuity === true && options?.sessionContinuity !== false
+  // Pirten 通过率轻提醒：默认开启（pirtenQualityAssist: false 关闭），仅作用于本站同源 Responses 出站请求。
+  const pirtenQualityAssistEnabled = site.id === "pirten" && options?.pirtenQualityAssist !== false
   const pirtenMaxInputTokens = Number(options?.pirtenMaxInputTokens) > 0 ? Number(options.pirtenMaxInputTokens) : 170000
   // 仅站点声明 tokenFold（OpenMinds）时启用；conversationLimits 保持 false 不影响轮数学习/打包。
   const openmindsTokenFold = site.tokenFold && options?.openmindsTokenFold !== false &&
@@ -2937,6 +2943,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
               const maxModelTurns = learnedBudget !== undefined ? learnedBudget : presetBudget
               return {
                 historyPacking, maxTurns, maxModelTurns, preserveMax, dropUltra: site.dropUltra === true,
+                qualityAssist: pirtenQualityAssistEnabled,
                 packTriggerModelTurns: presetTurnLimits && Number.isSafeInteger(site.packTriggerModelTurns)
                   ? site.packTriggerModelTurns : undefined,
                 tokenFold: openmindsTokenFold,

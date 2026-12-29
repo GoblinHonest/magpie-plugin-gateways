@@ -550,7 +550,11 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
     会话连续性默认开启时，主会话与每个子代理按自身 `thread_id`/`agent_thread_id` 独立分配会话别名池（互不挤占），
     并同步改写 `client_metadata`（含内嵌 `x-codex-turn-metadata`）、HTTP 会话头与 `prompt_cache_key` 为该会话别名；
     `parent_session_id`/`parent_thread_id`/`forked_from_thread_id` 优先指向池内父会话当前活跃别名（不在缓存时用稳定派生 UUID），
-    使父子会话在元数据与请求头上保持一致关联。`instructions` 不做任何提醒注入。
+    使父子会话在元数据与请求头上保持一致关联。
+  - **通过率轻提醒（默认开启，`pirtenQualityAssist: false` 关闭）**：仅对 Pirten 出站 Responses 请求，当最终折叠后上下文中原生模型段 `< 15`
+    或真实用户提问 `< 2`（剥除 `<environment_context>`、`<subagent_notification>` 等系统包装及本插件检查点归档后统计）时，
+    在出站 `instructions` 末尾追加简短的 `[Pirten 会话守护提醒]`，区分主/子会话文案（子代理采用可向主代理澄清但不诱导提前结束任务的稳妥措辞）。
+    只改当次出站请求、不写入 `input` 聊天历史；达到 15 模型段且 2 条真实提问后自动撤下恢复原 `instructions`。
   - **压缩请求改道到备用模型（`compactModel`，默认 `qingxiang/gpt-6.1-sol`）**：
     Pirten 不支持上下文压缩（压缩请求会返回 400「本站不支持上下文压缩」甚至 503「未知模型」），
     因此本包通过 `package.json` 的 `magpie.middleware` 注册了一个轻量网关中间件
