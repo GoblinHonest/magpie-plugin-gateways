@@ -57,26 +57,6 @@ import {
   shapeMessagesBody as shapeClaudeMessagesBody, applyClaudeCodeHeaders, claudeSessionSeedFromBody,
 } from "./claude-fingerprint.mjs"
 import { sharedClaudeVersionManager, isValidClaudeVersion } from "./claude-version.mjs"
-import {
-  NewapiPlugin,
-  Sub2apiPlugin,
-  NewapiSite1,
-  NewapiSite2,
-  NewapiSite3,
-  NewapiSite4,
-  NewapiSite5,
-  NewapiSite6,
-  NewapiSite7,
-  NewapiSite8,
-  Sub2apiSite1,
-  Sub2apiSite2,
-  Sub2apiSite3,
-  Sub2apiSite4,
-  Sub2apiSite5,
-  Sub2apiSite6,
-  Sub2apiSite7,
-  Sub2apiSite8,
-} from "./gateways.mjs"
 
 const BASE_URL = SITES.xingchi.baseUrl
 
@@ -2023,7 +2003,6 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
       ? false
       : site.toolProbe === true
   // Codex CLI 线级指纹：仅作用于本站同源 /responses 的 GPT/Codex 请求，默认开启。
-  // NewAPI/Sub2API 聚合网关不走这里，保持原样透传。
   const codexFullEnabled = options?.codexFingerprint !== "off" && options?.codexFingerprint !== false
   const codexFixedVersion = typeof options?.codexVersion === "string" && isValidCodexVersion(options.codexVersion)
     ? options.codexVersion.trim() : ""
@@ -2052,7 +2031,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
     }
   }
   // Claude Code 线级指纹：仅作用于本站同源 /v1/messages（含 /count_tokens）的
-  // Claude 模型请求，默认开启；聚合网关 gateways.mjs 不经此处。
+  // Claude 模型请求，默认开启。
   const claudeFullEnabled = options?.claudeFingerprint !== "off" && options?.claudeFingerprint !== false
   const claudeFixedVersion = typeof options?.claudeVersion === "string" && isValidClaudeVersion(options.claudeVersion)
     ? options.claudeVersion.trim() : ""
@@ -3842,29 +3821,4 @@ export const XingchiPlugin = async (input, options = {}) => {
       models: (provider, context = {}) => forAuth(context.auth).provider.models(provider, context),
     },
   }
-}
-
-// ---- gateway aggregation providers (NewAPI / Sub2API) ----
-// Each account is a base URL + API key (plus optional NewAPI dashboard token);
-// accounts pool under one provider or per-site providers configured via the
-// plugin's `sites` option, so Magpie routes across keys/sites for one model.
-export {
-  NewapiPlugin,
-  Sub2apiPlugin,
-  NewapiSite1,
-  NewapiSite2,
-  NewapiSite3,
-  NewapiSite4,
-  NewapiSite5,
-  NewapiSite6,
-  NewapiSite7,
-  NewapiSite8,
-  Sub2apiSite1,
-  Sub2apiSite2,
-  Sub2apiSite3,
-  Sub2apiSite4,
-  Sub2apiSite5,
-  Sub2apiSite6,
-  Sub2apiSite7,
-  Sub2apiSite8,
 }

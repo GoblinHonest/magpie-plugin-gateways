@@ -274,7 +274,7 @@ test("完整指纹仅作用于同源 Codex /responses：非 Codex、Chat Complet
 test("桥接头严格按 providerID 过滤，不污染其他插件供应商", async () => {
   const plugin = await ChatflowsAIPlugin({ client: {} }, { codexAutoVersion: false })
   const out = {}
-  await plugin["chat.headers"]({ message: { model: { providerID: "newapi" } }, sessionID: "s-1" }, out)
+  await plugin["chat.headers"]({ message: { model: { providerID: "other-provider" } }, sessionID: "s-1" }, out)
   await plugin["chat.headers"]({ message: { model: { providerID: "chatflowsai" } }, sessionID: "s-2" }, out)
   expect(out.headers[CODEX_SESSION_BRIDGE_HEADER]).toBe("s-2")
   expect(out.headers["x-cli-profile-session"]).toBeUndefined()

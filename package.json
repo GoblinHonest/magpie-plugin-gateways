@@ -1,18 +1,16 @@
 {
   "name": "magpie-plugin-gateways-plus",
-  "version": "0.22.1",
-  "description": "magpie provider plugin: 星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO、Pirten、JarvisAI 编程网关，以及 NewAPI / Sub2API 网关聚合，支持登录、额度与每日签到",
+  "version": "0.23.0",
+  "description": "magpie provider plugin: 星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO、Pirten、JarvisAI 编程网关，支持登录、额度与每日签到",
   "type": "module",
   "main": "./index.mjs",
   "files": [
     "index.mjs",
-    "gateways.mjs",
     "codex-fingerprint.mjs",
     "codex-version.mjs",
     "claude-version.mjs",
     "claude-cch.mjs",
     "claude-fingerprint.mjs",
-    "newapi-icon.mjs",
     "browser.mjs",
     "sites.mjs",
     "history.mjs",
@@ -46,8 +44,6 @@
     "keyruo",
     "pirten",
     "jarvisai",
-    "newapi",
-    "sub2api",
     "gateway",
     "provider",
     "checkin",
@@ -66,8 +62,8 @@
     "icon": "https://raw.githubusercontent.com/GoblinHonest/magpie-plugin-gateways/main/icon.svg",
     "name": "Welfare Gateways Plus",
     "summary": {
-      "en": "Xingchi, ChatflowsAI, OmniAI, Apifuli, Apikey Casa, 轻享AI, OpenMinds, AGI, KEY RUO, Pirten and JarvisAI coding gateways plus NewAPI / Sub2API gateway aggregation: browser sign-in, multiple accounts, quota windows, daily check-in, long-session handoff and execution-batch switching.",
-      "zh": "星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO、Pirten 与 JarvisAI 编程网关，以及 NewAPI / Sub2API 网关聚合：浏览器登录、多账号、额度窗口、每日签到、长会话续跑（Pirten 与 KEY RUO 默认保留原会话并用无损检查点折叠，KEY RUO 折叠预算 70K、窗口 150K）。"
+      "en": "Xingchi, ChatflowsAI, OmniAI, Apifuli, Apikey Casa, 轻享AI, OpenMinds, AGI, KEY RUO, Pirten and JarvisAI coding gateways: browser sign-in, multiple accounts, quota windows, daily check-in, long-session handoff and execution-batch switching.",
+      "zh": "星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO、Pirten 与 JarvisAI 编程网关：浏览器登录、多账号、额度窗口、每日签到、长会话续跑（Pirten 与 KEY RUO 默认保留原会话并用无损检查点折叠，KEY RUO 折叠预算 70K、窗口 150K）。"
     },
     "maxConcurrency": 4,
     "options": {
@@ -87,9 +83,6 @@
       "codexAutoHandoff": false,
       "codexAutoOpen": true,
       "toolProbe": false,
-      "sites": [],
-      "newapiSites": [],
-      "sub2apiSites": [],
       "codexHandoffDirectPirten": false,
       "codexFingerprint": "full",
       "codexAutoVersion": true,

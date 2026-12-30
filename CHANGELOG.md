@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.23.0
+
+### Removed
+
+- **彻底移除 NewAPI / Sub2API 两个聚合网关供应商**：删除 `gateways.mjs`、`newapi-icon.mjs` 及其导出（`NewapiPlugin`、`Sub2apiPlugin`、`NewapiSite1`…`NewapiSite8`、`Sub2apiSite1`…`Sub2apiSite8`），同时移除 `sites` / `newapiSites` / `sub2apiSites` 选项、相关包描述/关键词与 README 网关聚合章节及对应测试。11 个内置站点供应商（含星驰合并卡片）保持不变；轻享AI 等站点自身的 Sub2API 风格签到与队列满 429 重试逻辑不受影响。
+
+# Changelog
+
 ## 0.22.1
 
 ### Changed
