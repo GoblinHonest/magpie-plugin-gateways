@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.22.1
+
+### Changed
+
+- 插件在 Magpie 中的显示名称（`magpie.name`）改为 **`Welfare Gateways Plus`**（包名 ID `magpie-plugin-gateways-plus` 与各供应商 ID 均不变）。
+
 ## 0.22.0
 
 ### Added

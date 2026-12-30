@@ -1,6 +1,6 @@
 {
   "name": "magpie-plugin-gateways-plus",
-  "version": "0.22.0",
+  "version": "0.22.1",
   "description": "magpie provider plugin: 星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO、Pirten、JarvisAI 编程网关，以及 NewAPI / Sub2API 网关聚合，支持登录、额度与每日签到",
   "type": "module",
   "main": "./index.mjs",
@@ -64,7 +64,7 @@
   "homepage": "https://github.com/GoblinHonest/magpie-plugin-gateways#readme",
   "magpie": {
     "icon": "https://raw.githubusercontent.com/GoblinHonest/magpie-plugin-gateways/main/icon.svg",
-    "name": "Gateways Plus",
+    "name": "Welfare Gateways Plus",
     "summary": {
       "en": "Xingchi, ChatflowsAI, OmniAI, Apifuli, Apikey Casa, 轻享AI, OpenMinds, AGI, KEY RUO, Pirten and JarvisAI coding gateways plus NewAPI / Sub2API gateway aggregation: browser sign-in, multiple accounts, quota windows, daily check-in, long-session handoff and execution-batch switching.",
       "zh": "星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO、Pirten 与 JarvisAI 编程网关，以及 NewAPI / Sub2API 网关聚合：浏览器登录、多账号、额度窗口、每日签到、长会话续跑（Pirten 与 KEY RUO 默认保留原会话并用无损检查点折叠，KEY RUO 折叠预算 70K、窗口 150K）。"
