@@ -97,7 +97,7 @@ test("独立 CLI 预览读取自定义网关的上限，不受 Magpie 自动续�
     const key = "sk-handoff-custom-fixture"
     await writeFile(configFile, JSON.stringify({ plugins: [{
       spec: fileURLToPath(new URL("../", import.meta.url)),
-      options: { baseUrl, codexAutoHandoff: false, codexAutoOpen: false },
+      options: { xingchiBaseUrl: baseUrl, codexAutoHandoff: false, codexAutoOpen: false },
     }] }))
     await writeFile(join(project, "plugin-auth.json"), JSON.stringify({ xingchi: { type: "api", key } }))
     const cache = createTurnLimitCache(project)
@@ -301,7 +301,7 @@ test("续接读取当前账号和分组的观察值，忽略其他服务、模�
     expect(await readHandoffTurnLimit(model, project)).toBe(20)
     expect(await readHandoffTurnLimit(model + "-g4", project)).toBe(10)
     expect(await readHandoffTurnLimit("xingchi/gpt-5.6", project)).toBeUndefined()
-    expect(await readHandoffTurnLimit(model, project, "https://other.example/v1")).toBeUndefined()
+    expect(await readHandoffTurnLimit(model, project, { xingchiBaseUrl: "https://other.example/v1" })).toBeUndefined()
     const file = join(project, TURN_LIMIT_CACHE_FILE)
     const data = JSON.parse(await readFile(file, "utf8"))
     data.limits[turnLimitScope(base, "sk-handoff-a", apiModel)].at = Date.now() - TURN_LIMIT_TTL_MS - 1

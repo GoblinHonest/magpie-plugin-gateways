@@ -67,9 +67,29 @@ Pirten 与 KEY RUO 默认保留原始会话（preserve）、放行子代理工�
 浏览器登录会打开对应站点的 `/login`，每次使用独立的临时 profile。网页令牌格式
 与下文相同，需从对应站点获取；只有 API key 时选择该供应商的「API key」方式。
 
-`userAgent`、`historyPacking` 等通用选项作用于十一个供应商。`baseUrl`、`panelBaseUrl`
-只覆盖星驰地址，不会把其他站点的账号改道到这个地址。
-浏览器登录默认使用站点面板地址；自定义网关对应其他登录面板时，需同时设置 `panelBaseUrl`。
+`userAgent`、`historyPacking` 等通用选项作用于十一个供应商。各供应商可分别通过自己的
+`xxxBaseUrl` 选项覆盖 API 地址（旧的全局 `baseUrl` 已移除）：
+
+| 供应商 | API 地址选项 |
+| --- | --- |
+| 星驰 | `xingchiBaseUrl` |
+| ChatflowsAI | `chatflowsaiBaseUrl` |
+| OmniAI | `omniaiBaseUrl` |
+| Apifuli | `apifuliBaseUrl` |
+| Apikey Casa | `apikeyCasaBaseUrl` |
+| 轻享AI | `qingxiangBaseUrl` |
+| OpenMinds | `openmindsBaseUrl` |
+| AGI | `agiBaseUrl` |
+| KEY RUO | `keyruoBaseUrl` |
+| Pirten | `pirtenBaseUrl` |
+| JarvisAI | `jarvisaiBaseUrl` |
+
+例如把 Pirten 的 API 请求改到自建代理：
+`magpie plugin options magpie-plugin-gateways-plus '{"pirtenBaseUrl":"https://my-proxy.example/v1"}'`。
+地址需是完整的 API 根地址（通常包含 `/v1`），仅支持 http/https，末尾斜杠会自动去掉；
+非法或空值会被忽略并回退该供应商默认地址。自定义 API 地址只影响该供应商的网关请求，
+不影响其他供应商；浏览器登录、签到、额度与分组面板请求仍默认走官方面板。
+星驰如需同时自定义登录面板，仍可使用 `panelBaseUrl`（仅作用于星驰）。
 Pirten 例外说明：`free.pirten.com` 禁止国内 IP 请求模型，Pirten 的模型/网关请求固定默认发往
 <https://api.pirten.com/v1>；而 `api.pirten.com` 不提供 `/login` 网页和 `/api/v1/*` 面板接口，
 所以浏览器登录、网页令牌校验、分组 key 与账号额度查询仍默认走 <https://free.pirten.com>。

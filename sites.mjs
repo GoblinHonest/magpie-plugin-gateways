@@ -3,6 +3,7 @@ export const SITES = Object.freeze({
     id: "xingchi",
     name: "Xingchi",
     baseUrl: "https://api.xingchiapi.com/v1",
+    baseUrlOption: "xingchiBaseUrl",
     panelSite: "https://xingchiapi.com",
     // 面板自带签到接口：/api/v1/user/checkin，令牌同面板会话。
     checkin: Object.freeze({ style: "panel" }),
@@ -21,6 +22,7 @@ export const SITES = Object.freeze({
     id: "chatflowsai",
     name: "ChatflowsAI",
     baseUrl: "https://ai.chatflowsai.com/v1",
+    baseUrlOption: "chatflowsaiBaseUrl",
     panelSite: "https://ai.chatflowsai.com",
     // 自定义签到页 /checkin/ 的接口，挂在站点根下而不是 /api/v1。
     checkin: Object.freeze({
@@ -43,6 +45,7 @@ export const SITES = Object.freeze({
     id: "omniai",
     name: "OmniAI",
     baseUrl: "https://sub.omniai.cc/v1",
+    baseUrlOption: "omniaiBaseUrl",
     panelSite: "https://sub.omniai.cc",
     checkin: Object.freeze({
       style: "custom",
@@ -61,6 +64,7 @@ export const SITES = Object.freeze({
     id: "apifuli",
     name: "Apifuli",
     baseUrl: "https://apifuli.com/v1",
+    baseUrlOption: "apifuliBaseUrl",
     panelSite: "https://apifuli.com",
     // 面板里的兑换/签到：GET 状态与历史、POST 领取，路径在 /api/v1 下。
     checkin: Object.freeze({
@@ -77,6 +81,7 @@ export const SITES = Object.freeze({
     id: "apikey-casa",
     name: "Apikey Casa",
     baseUrl: "https://apikey.casa/v1",
+    baseUrlOption: "apikeyCasaBaseUrl",
     panelSite: "https://apikey.casa",
     // 与 Apifuli 同平台：GET/POST /api/v1/redeem/checkin。
     checkin: Object.freeze({
@@ -93,6 +98,7 @@ export const SITES = Object.freeze({
     id: "qingxiang",
     name: "轻享AI",
     baseUrl: "https://gogo.aiqingxiang.xyz/v1",
+    baseUrlOption: "qingxiangBaseUrl",
     panelSite: "https://gogo.aiqingxiang.xyz",
     // 新版 Sub2API 签到接口：GET 状态，POST 领取，路径在 /api/v1 下。
     checkin: Object.freeze({
@@ -110,6 +116,7 @@ export const SITES = Object.freeze({
     id: "openminds",
     name: "OpenMinds",
     baseUrl: "https://openminds.one/v1",
+    baseUrlOption: "openmindsBaseUrl",
     panelSite: "https://openminds.one",
     // 每日领取页 /custom/claim 实际接口在 /claim/api 下：GET status 看
     // claimed_today/available，POST daily 领取到账；自动领取只在北京时间
@@ -132,6 +139,7 @@ export const SITES = Object.freeze({
     id: "agi",
     name: "AGI",
     baseUrl: "https://api.duduplus.cv/v1",
+    baseUrlOption: "agiBaseUrl",
     panelSite: "https://api.duduplus.cv",
     // 没有签到活动；上游按会话限制模型回复轮数（实测提示 105 轮）。
     // 与 KEY RUO 同口径：把已知上限交给打包器作预算，并学习更紧的反馈。
@@ -144,6 +152,7 @@ export const SITES = Object.freeze({
     id: "keyruo",
     name: "KEY RUO",
     baseUrl: "https://api.keyruo.com/v1",
+    baseUrlOption: "keyruoBaseUrl",
     panelSite: "https://api.keyruo.com",
     // 没有签到活动；上游按会话限制模型回复轮数（实测提示 105 轮）。
     // 与 Pirten 同口径：默认保留原始历史与工具记录（preserveHistory），由
@@ -167,6 +176,7 @@ export const SITES = Object.freeze({
     // api.pirten.com 只提供 /v1/* 网关接口（无 /login 与 /api/v1 面板），
     // 因此登录、分组/key 管理与账号额度查询仍走 panelSite（free.pirten.com）。
     baseUrl: "https://api.pirten.com/v1",
+    baseUrlOption: "pirtenBaseUrl",
     panelSite: "https://free.pirten.com",
     // 没有签到活动（Sub2API 面板，仅接入模型、余额与计费）。
     // Pirten 按「会话长度 + 真实工具使用」考核账号通过率：默认保留原始历史、
@@ -196,6 +206,7 @@ export const SITES = Object.freeze({
     id: "jarvisai",
     name: "JarvisAI",
     baseUrl: "https://jarvisai.to/v1",
+    baseUrlOption: "jarvisaiBaseUrl",
     panelSite: "https://jarvisai.to",
     // 签到在福利页 /perks/ 背后：GET /perks/api/status 的 checkin 子对象
     // （done/amount/streak/tomorrow/ladder），POST /perks/api/checkin 领取。
@@ -210,6 +221,34 @@ export const SITES = Object.freeze({
     autoCheckin: true,
   }),
 })
+
+// 每个站点独立的自定义 API 地址选项（不回退旧的全局 baseUrl）。
+// 必须是带路径（通常含 /v1）的 http/https 地址，末尾斜杠自动去掉。
+export function resolveSiteBaseUrl(site, options = {}) {
+  const key = site.baseUrlOption
+  const raw = options?.[key]
+  if (raw === undefined || raw === null) return site.baseUrl
+  if (typeof raw !== "string") {
+    console.warn(`[${site.id}] 忽略无效的 ${key}：必须是字符串`)
+    return site.baseUrl
+  }
+  const value = raw.trim()
+  if (!value) return site.baseUrl
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    console.warn(`[${site.id}] 忽略无效的 ${key}：不是合法的 URL`)
+    return site.baseUrl
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password ||
+      url.search || url.hash) {
+    console.warn(`[${site.id}] 忽略无效的 ${key}：需要不含账号、查询参数和片段的 http/https API 根地址`)
+    return site.baseUrl
+  }
+  const pathname = url.pathname.replace(/\/+$/, "")
+  return `${url.origin}${pathname}`
+}
 
 export function resolveSite(id = "xingchi") {
   if (typeof id !== "string" || !Object.hasOwn(SITES, id)) {

@@ -49,7 +49,7 @@ test("三个站点是独立供应商，API key 登录各自绑定地址；旧星
     const loader = await plugin.auth.loader(async () => ({ ...result, type: "api" }))
     expect(loader.baseURL).toBe(site.baseUrl)
   }
-  const legacy = await XingchiPlugin({}, { baseUrl: "https://legacy.example/v1/" })
+  const legacy = await XingchiPlugin({}, { xingchiBaseUrl: "https://legacy.example/v1/" })
   expect(legacy.auth.methods.every(method => method.label.startsWith("Xingchi"))).toBe(true)
   expect((await legacy.auth.loader(async () => ({ type: "api", key: "old-key" }))).baseURL)
     .toBe("https://legacy.example/v1")
@@ -547,8 +547,8 @@ test("浏览器登录打开对应站点，并把回调绑定到站点账号", ()
       results.push(await login.callback())
     }
     for (const options of [
-      { baseUrl: "https://api.xingchiapi.com/v1/" },
-      { baseUrl: "https://gateway.example/v1", panelBaseUrl: "https://panel.example/" },
+      { xingchiBaseUrl: "https://api.xingchiapi.com/v1/" },
+      { xingchiBaseUrl: "https://gateway.example/v1", panelBaseUrl: "https://panel.example/" },
     ]) {
       const configured = await XingchiPlugin({}, options)
       const login = await configured.auth.methods.find(method => method.type === "oauth").authorize()

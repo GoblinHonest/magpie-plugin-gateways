@@ -47,7 +47,7 @@ import {
   rejectsToolCalls, recoveryFailure, recoveryKind, recoveryPlan, recoveryRequestAllowed, recoveryTransportFailure,
   readRecoveryText, waitForRecovery,
 } from "./recovery.mjs"
-import { SITES, resolveSite, siteAccount } from "./sites.mjs"
+import { SITES, resolveSite, resolveSiteBaseUrl, siteAccount } from "./sites.mjs"
 import {
   CODEX_SESSION_BRIDGE_HEADER, applyCodexHeaders, isValidCodexVersion,
   sessionSeedFromBody, shapeCodexBody, uuidFromSeed,
@@ -1919,7 +1919,7 @@ function isHourlyUserLimit(message, rule) {
 
 function createSitePlugin(input, options, site, turnLimits, providerId = site.id) {
   const magpieDir = String(input?.directory ?? input?.worktree ?? "").trim()
-  const baseUrl = String(options?.baseUrl ?? site.baseUrl).replace(/\/+$/, "")
+  const baseUrl = resolveSiteBaseUrl(site, options)
   // 当站点显式声明独立面板（site.panelSite 与 baseUrl 不同源，如 Pirten 的
   // api.pirten.com 网关 + free.pirten.com 面板）时，面板请求默认走 panelSite，
   // 不能从网关 baseUrl 推导，否则 /api/v1/* 会打到纯网关域名而 404。
@@ -3693,10 +3693,11 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
   }
 }
 
-// 地址类选项只作用于星驰；新站点的账号不能被改道到旧地址。
+// 每个站点用自己的 xxxBaseUrl 选择 API 地址；旧的全局 baseUrl 已移除。
+// 旧 panelBaseUrl 只作用于星驰，不会把其他站点的登录面板改道。
 function addressOptions(options, site) {
   if (site.id === "xingchi") return options
-  const { baseUrl, panelBaseUrl, ...shared } = options ?? {}
+  const { panelBaseUrl, ...shared } = options ?? {}
   return shared
 }
 

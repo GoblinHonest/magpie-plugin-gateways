@@ -7,7 +7,7 @@ import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { createTurnLimitCache, isTurnLimit, turnLimitScope } from "../turn-limits.mjs"
-import { SITES, resolveSite } from "../sites.mjs"
+import { SITES, resolveSite, resolveSiteBaseUrl } from "../sites.mjs"
 
 const ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 const runFile = promisify(execFile)
@@ -195,7 +195,7 @@ function matchHandoffRoute(model, allowDirectPirten = false) {
   return null
 }
 
-export async function readHandoffTurnLimit(model, directory, baseUrl = SITES.xingchi.baseUrl, { allowDirectPirten = false } = {}) {
+export async function readHandoffTurnLimit(model, directory, settings = {}, { allowDirectPirten = false } = {}) {
   const routed = matchHandoffRoute(model, allowDirectPirten)
   if (!routed) return undefined
   const provider = routed.provider
@@ -215,20 +215,20 @@ export async function readHandoffTurnLimit(model, directory, baseUrl = SITES.xin
     const group = marked?.[2] ?? account.metadata?.modelGroups?.[apiModel]
     const key = group ? account.metadata?.groupKeys?.[group] : primary
     if (!key) continue
-    const gateway = site.id === "xingchi" ? baseUrl : site.baseUrl
+    const gateway = resolveSiteBaseUrl(site, settings)
     const limit = await cache.get(turnLimitScope(gateway, key, apiModel))
     if (isTurnLimit(limit)) limits.push(limit)
   }
   return limits.length ? Math.min(...limits) : undefined
 }
 
-export async function readHandoffPolicy(model, directory, baseUrl = SITES.xingchi.baseUrl, settings = {}, { allowDirectPirten = false } = {}) {
+export async function readHandoffPolicy(model, directory, settings = {}, { allowDirectPirten = false } = {}) {
   const routed = matchHandoffRoute(model, allowDirectPirten)
   if (!routed) return undefined
   let site
   try { site = resolveSite(routed.provider) } catch {}
   const handoff = site?.handoff ?? {}
-  const observed = routed.direct ? undefined : await readHandoffTurnLimit(model, directory, baseUrl, { allowDirectPirten })
+  const observed = routed.direct ? undefined : await readHandoffTurnLimit(model, directory, settings, { allowDirectPirten })
   const preset = settings?.presetTurnLimits !== false && isTurnLimit(site?.turnLimit?.max) ? site.turnLimit.max : undefined
   const limit = observed ?? (site?.handoff ? preset : undefined)
   const turnThreshold = isTurnLimit(handoff.turnThreshold) ? handoff.turnThreshold
@@ -373,8 +373,8 @@ async function main() {
     const stateDir = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "xingchi-handoff")
     const allowDirectPirten = options.includes("--direct-pirten") || settings.codexHandoffDirectPirten === true
     console.log(JSON.stringify(await runHandoff(event, { mode, project, stateDir, openThread, allowDirectPirten,
-      getTurnLimit: model => readHandoffTurnLimit(model, dirname(configFile), settings.baseUrl, { allowDirectPirten }),
-      getPolicy: model => readHandoffPolicy(model, dirname(configFile), settings.baseUrl, settings, { allowDirectPirten }),
+      getTurnLimit: model => readHandoffTurnLimit(model, dirname(configFile), settings, { allowDirectPirten }),
+      getPolicy: model => readHandoffPolicy(model, dirname(configFile), settings, { allowDirectPirten }),
     })))
   } catch (error) {
     console.log(JSON.stringify({ systemMessage: `网关自动续接未运行：${error.code || "请检查钩子输入和项目路径"}。` }))

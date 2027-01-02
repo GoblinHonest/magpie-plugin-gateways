@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.24.0
+
+### Added
+
+- **11 个内置供应商支持各自自定义 API 地址**：新增 `xingchiBaseUrl`、`chatflowsaiBaseUrl`、`omniaiBaseUrl`、`apifuliBaseUrl`、`apikeyCasaBaseUrl`、`qingxiangBaseUrl`、`openmindsBaseUrl`、`agiBaseUrl`、`keyruoBaseUrl`、`pirtenBaseUrl`、`jarvisaiBaseUrl`。地址仅影响对应供应商的 API 请求（模型列表、请求转发、指纹同源判断等），缓存/会话种子按地址隔离；浏览器登录、签到与面板额度仍默认走官方面板。非法地址忽略并回退默认地址。
+
+### Removed
+
+- **移除旧的全局 `baseUrl` 选项**：不再作为星驰或任何供应商的地址覆盖项；星驰请改用 `xingchiBaseUrl`（`panelBaseUrl` 仍保留且仅作用于星驰）。Codex 续接脚本同步改为读取各站点的 `xxxBaseUrl` 轮次缓存。
+
 ## 0.23.0
 
 ### Removed

@@ -163,7 +163,7 @@ test("concurrent model refreshes share one live capability probe", async () => {
 test("opted-in probes skip dedicated and multiplier>1 groups", async () => {
   let probes = 0
   // 两个实例使用同一个测试网关，避免读取本机星驰的旧版分组缓存。
-  const options = { baseUrl: "https://group-isolation.example/v1", probeToolCapabilities: true }
+  const options = { xingchiBaseUrl: "https://group-isolation.example/v1", probeToolCapabilities: true }
   const plugin = await XingchiPlugin({}, options)
   await withFetch(async (url, init = {}) => {
     const parsed = new URL(url)
@@ -255,7 +255,7 @@ test("工具拒绝只记在实际选中的分组，按自定义网关列模型�
   const baseUrl = "https://fixture.example/v1"
   const model = "gpt-group-learn"
   const auth = { type: "api", key: "local-primary", metadata: { accessToken: "fixture" } }
-  const plugin = await XingchiPlugin({}, { baseUrl })
+  const plugin = await XingchiPlugin({}, { xingchiBaseUrl: baseUrl })
   const hosts = []
   const posts = []
   await withFetch(async (url, init) => {

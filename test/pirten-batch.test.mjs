@@ -592,9 +592,9 @@ test("Pirten 模型请求走 api.pirten.com，登录与面板额度仍走 free.p
 
 test("显式 --direct-pirten 支持非 Magpie 直连供应商（如 OpenAI provider 直连 api.pirten.com），默认仍拒绝", async () => {
   await withDirectory(async directory => {
-    const barePolicy = await readHandoffPolicy(model, directory, undefined, {}, { allowDirectPirten: true })
+    const barePolicy = await readHandoffPolicy(model, directory, {}, { allowDirectPirten: true })
     expect(barePolicy).toEqual({ limit: 100, turnThreshold: 78, contextTokens: 180000, direct: true })
-    expect(await readHandoffPolicy(model, directory, undefined, {}, { allowDirectPirten: false })).toBeUndefined()
+    expect(await readHandoffPolicy(model, directory, {}, { allowDirectPirten: false })).toBeUndefined()
 
     const sessionId = "00000000-0000-4000-8000-000000000011"
     const transcriptPath = join(directory, "direct-rollout.jsonl")
